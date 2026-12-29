@@ -16,6 +16,9 @@ import {
   LEADER_ZONE3_COMPANION_SLOTS,
   LOOT_SCATTER_RADIUS_MAX,
   LOOT_SCATTER_RADIUS_MIN,
+  MAX_LEADER_BONUS_HP,
+  MAX_LEADER_BONUS_REGEN,
+  MAX_LEADER_BONUS_SPEED,
   MAX_LOOT_STACKS_PER_RESOURCE,
   SQUAD_MEMBERS,
   SQUAD_MEMBER_MAX_COMPANION_SLOTS,
@@ -35,6 +38,7 @@ import type {
   GameState,
   HandSlot,
   HumanUnitState,
+  LeaderStatBonuses,
   LootDrop,
   MovementResolution,
   ResourceType,
@@ -121,6 +125,7 @@ export function spawnLootForEnemy(
         resourceType,
         x,
         y,
+        sourceEnemyId: enemy.id,
       });
     }
   }
@@ -262,6 +267,14 @@ export function updateLeaderFieldRegeneration(
   }
 }
 
+export function createInitialLeaderStatBonuses(): LeaderStatBonuses {
+  return {
+    hp: 0,
+    regen: 0,
+    speed: 0,
+  };
+}
+
 export function createInitialUpgrades(): UpgradeLevels {
   return {
     leader_hp: 0,
@@ -338,12 +351,14 @@ export function applyUpgradesToState(state: GameState): void {
 
   const prevMaxHp = leader.maxHp;
   const nextMaxHp = Math.round(
-    (LEADER_BASE_HP + upgrades.leader_hp * UPGRADES.leader_hp.effectPerLevel) *
+    (LEADER_BASE_HP +
+      upgrades.leader_hp * UPGRADES.leader_hp.effectPerLevel +
+      state.leaderStatBonuses.hp) *
       hpMult
   );
   leader.maxHp = nextMaxHp;
 
-  if (nextMaxHp > prevMaxHp) {
+  if (nextMaxHp > prevMaxHp && leader.hp > 0) {
     leader.hp = Math.min(nextMaxHp, leader.hp + (nextMaxHp - prevMaxHp));
   } else if (leader.hp > nextMaxHp) {
     leader.hp = nextMaxHp;
@@ -369,11 +384,13 @@ export function applyUpgradesToState(state: GameState): void {
 
   leader.speed =
     LEADER_BASE_SPEED +
-    upgrades.leader_speed * UPGRADES.leader_speed.effectPerLevel;
+    upgrades.leader_speed * UPGRADES.leader_speed.effectPerLevel +
+    state.leaderStatBonuses.speed;
 
   leader.hpRegen =
     LEADER_BASE_HP_REGEN +
-    upgrades.leader_regen * UPGRADES.leader_regen.effectPerLevel;
+    upgrades.leader_regen * UPGRADES.leader_regen.effectPerLevel +
+    state.leaderStatBonuses.regen;
 
   leader.pickupRadius =
     LEADER_BASE_PICKUP_RADIUS +
@@ -408,6 +425,43 @@ export function purchaseUpgrade(
     newLevel,
     cost,
     resourceType: cfg.resourceType,
+  });
+
+  return true;
+}
+
+export function grantLeaderStatBonus(
+  state: GameState,
+  enemy: Readonly<EnemyState>,
+  eventBus: EventBus<CoreEventMap>
+): boolean {
+  const reward = enemy.statReward;
+  if (reward === null || reward.amount <= 0) {
+    return false;
+  }
+
+  const { stat, amount } = reward;
+  const maxCap =
+    stat === 'hp'
+      ? MAX_LEADER_BONUS_HP
+      : stat === 'regen'
+        ? MAX_LEADER_BONUS_REGEN
+        : MAX_LEADER_BONUS_SPEED;
+
+  const rawNext = state.leaderStatBonuses[stat] + amount;
+  const clamped = Math.min(maxCap, Math.max(0, rawNext));
+  const rounded = Math.round(clamped * 1000) / 1000;
+  state.leaderStatBonuses[stat] = rounded;
+
+  applyUpgradesToState(state);
+
+  eventBus.emit('leader:statGained', {
+    enemyId: enemy.id,
+    stat,
+    amount,
+    totalBonus: rounded,
+    x: enemy.x,
+    y: enemy.y,
   });
 
   return true;

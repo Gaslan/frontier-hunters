@@ -5,6 +5,7 @@ import {
   LEADER_BASE_CARGO_CAPACITY,
   LEADER_BASE_HP,
   LEADER_RESPAWN_DELAY,
+  MAX_LOOT_STACKS_PER_RESOURCE,
 } from '../core/BalanceConfig';
 import { createEnemyState, Simulation } from '../core/Simulation';
 import type {
@@ -98,18 +99,23 @@ describe('Phase 2 — Enemy FSM, Loot & Cargo Limit, Camp Delivery & Healing', (
     sim.events.on('loot:spawned', (e) => spawned.push(e));
     sim.events.on('loot:collected', (e) => collected.push(e));
 
-    // One step kills the bandit, spawns drops from BalanceConfig, and collects at most 2 (filling cargo to 20/20)
-    const totalDrops =
-      ENEMIES.bandit_rookie.drops.leather +
-      ENEMIES.bandit_rookie.drops.iron +
-      ENEMIES.bandit_rookie.drops.gold;
+    // One step kills the bandit, spawns drops from BalanceConfig (capped at MAX_LOOT_STACKS_PER_RESOURCE per resource), and collects at most 2 units (filling cargo to 20/20)
+    const drops = ENEMIES.bandit_rookie.drops;
+    const totalDropAmount = drops.leather + drops.iron + drops.gold;
+    const expectedStacks =
+      Math.min(drops.leather, MAX_LOOT_STACKS_PER_RESOURCE) +
+      Math.min(drops.iron, MAX_LOOT_STACKS_PER_RESOURCE) +
+      Math.min(drops.gold, MAX_LOOT_STACKS_PER_RESOURCE);
     sim.step(FIXED_DT);
 
+    const collectedAmount = collected.reduce((sum, ev) => sum + ev.amount, 0);
+    const remainingAmount = state.lootDrops.reduce((sum, d) => sum + d.amount, 0);
+
     expect(bandit.aiState).toBe('DEAD');
-    expect(spawned).toHaveLength(totalDrops);
-    expect(collected).toHaveLength(2);
+    expect(spawned).toHaveLength(expectedStacks);
+    expect(collectedAmount).toBe(2);
     expect(cargo.currentLoad).toBe(cargo.maxCapacity);
-    expect(state.lootDrops).toHaveLength(totalDrops - 2);
+    expect(remainingAmount).toBe(totalDropAmount - 2);
 
     // Stepping more while standing on remaining drops must never overflow cargo
     for (let i = 0; i < 30; i++) {
@@ -117,7 +123,9 @@ describe('Phase 2 — Enemy FSM, Loot & Cargo Limit, Camp Delivery & Healing', (
     }
 
     expect(cargo.currentLoad).toBe(cargo.maxCapacity);
-    expect(state.lootDrops).toHaveLength(totalDrops - 2);
+    expect(state.lootDrops.reduce((sum, d) => sum + d.amount, 0)).toBe(
+      totalDropAmount - 2
+    );
   });
 
   it('delivers cargo to bank, clears currentLoad to 0, and heals leader upon entering campRadius', () => {

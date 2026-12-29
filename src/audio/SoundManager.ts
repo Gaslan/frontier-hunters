@@ -222,8 +222,11 @@ export class SoundManager {
     return Math.pow(LOOT_PITCH_STEP, this.lootComboCount);
   }
 
-  public attach(events: EventBus<CoreEventMap>): () => void {
-    const unsubs = [
+  public attach(
+    events: EventBus<CoreEventMap>,
+    options?: { deferLootSound?: boolean }
+  ): () => void {
+    const unsubs: (() => void)[] = [
       events.on('weapon:attack', (event) => {
         if (
           event.weaponId === 'hunting_knife' ||
@@ -238,9 +241,6 @@ export class SoundManager {
       }),
       events.on('companion:attack', (event) => {
         this.playCompanionAttack(event.typeId);
-      }),
-      events.on('loot:collected', () => {
-        this.playLootCollected();
       }),
       events.on('camp:delivered', () => {
         this.playCampDelivered();
@@ -264,6 +264,14 @@ export class SoundManager {
         this.playZoneUnlocked();
       }),
     ];
+
+    if (!options?.deferLootSound) {
+      unsubs.push(
+        events.on('loot:collected', () => {
+          this.playLootCollected();
+        })
+      );
+    }
 
     for (let i = 0; i < unsubs.length; i++) {
       this.unsubscribers.push(unsubs[i]);

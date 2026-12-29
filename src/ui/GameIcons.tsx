@@ -326,6 +326,53 @@ export function BackpackIcon({ className = 'h-4 w-4' }: IconProps) {
   );
 }
 
+export function InventoryIcon({ className = 'h-6 w-6' }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      {/* Top arched chest/satchel lid */}
+      <path
+        d="M4.5 9.5C4.5 6.8 6.8 5 12 5s7.5 1.8 7.5 4.5v2H4.5v-2z"
+        fill="#a96b34"
+        stroke="#24150a"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      {/* Lower body */}
+      <rect
+        x="4.5"
+        y="11"
+        width="15"
+        height="8.5"
+        rx="2"
+        fill="#824d22"
+        stroke="#24150a"
+        strokeWidth="1.6"
+      />
+      {/* Vertical bronze straps */}
+      <path
+        d="M8 5.8v13.5M16 5.8v13.5"
+        stroke="#d4a34c"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      {/* Horizontal rim band */}
+      <path d="M4.5 11.2h15" stroke="#24150a" strokeWidth="1.6" />
+      {/* Center gold clasp */}
+      <rect
+        x="10.1"
+        y="9.6"
+        width="3.8"
+        height="4.6"
+        rx="1"
+        fill="#f6c942"
+        stroke="#24150a"
+        strokeWidth="1.3"
+      />
+      <circle cx="12" cy="12" r="0.8" fill="#4a280a" />
+    </svg>
+  );
+}
+
 export function LockIcon({ className = 'h-4 w-4' }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">

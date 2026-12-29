@@ -19,11 +19,16 @@ import {
   LEADER_MAX_COMPANION_SLOTS,
   LEADER_UNIT_ID,
   LEADER_ZONE3_COMPANION_SLOTS,
+  MAX_LEADER_BONUS_HP,
+  MAX_LEADER_BONUS_REGEN,
+  MAX_LEADER_BONUS_SPEED,
   ROAD_SPEED_BONUS,
   SAVE_VERSION,
   SPATIAL_CELL_SIZE,
   SQUAD_MEMBERS,
   SQUAD_MEMBER_IDS,
+  STAT_CARRIER_PROFILES,
+  STAT_CARRIER_REWARDS_BY_ZONE,
   UNIT_BODY_RADIUS,
   UPGRADE_IDS,
   UPGRADES,
@@ -42,11 +47,13 @@ import { updateCompanions } from './CompanionAI';
 import {
   applyUpgradesToState,
   assignCompanionToUnit as executeAssignCompanionToUnit,
+  createInitialLeaderStatBonuses,
   createInitialUnitLoadouts,
   createInitialUpgrades,
   equipCompanion as executeEquipCompanion,
   equipWeapon as executeEquipWeapon,
   getUnitMaxCompanionSlots,
+  grantLeaderStatBonus,
   purchaseUpgrade as executePurchaseUpgrade,
   recruitSquadMember as executeRecruitSquadMember,
   spawnLootForEnemy,
@@ -80,6 +87,7 @@ import type {
   GameState,
   HandSlot,
   InputState,
+  LeaderBonusStatType,
   LootDrop,
   MapObstacle,
   MovementResolution,
@@ -119,9 +127,22 @@ export function createEnemyState(
   id: string,
   typeId: EnemyTypeId,
   x: number,
-  y: number
+  y: number,
+  statRewardType?: LeaderBonusStatType
 ): EnemyState {
   const cfg = ENEMIES[typeId];
+  const profile = statRewardType ? STAT_CARRIER_PROFILES[statRewardType] : null;
+  const maxHp = profile ? Math.round(cfg.maxHp * profile.hpMultiplier) : cfg.maxHp;
+  const speed = profile ? Math.round(cfg.speed * profile.speedMultiplier) : cfg.speed;
+  const damage = profile ? Math.round(cfg.damage * profile.damageMultiplier) : cfg.damage;
+  const statReward = statRewardType
+    ? {
+        stat: statRewardType,
+        amount: STAT_CARRIER_REWARDS_BY_ZONE[cfg.zoneId][statRewardType],
+      }
+    : null;
+  const powerScale = profile ? profile.visualScaleMultiplier : 1;
+
   return {
     id,
     typeId,
@@ -134,10 +155,10 @@ export function createEnemyState(
     spawnX: x,
     spawnY: y,
     radius: cfg.radius,
-    hp: cfg.maxHp,
-    maxHp: cfg.maxHp,
-    speed: cfg.speed,
-    damage: cfg.damage,
+    hp: maxHp,
+    maxHp,
+    speed,
+    damage,
     attackRange: cfg.attackRange,
     attackCooldown: cfg.attackCooldown,
     attackTimer: 0,
@@ -153,6 +174,8 @@ export function createEnemyState(
     patrolMoveDuration: 0,
     patrolSpeedFactor: 1,
     respawnTimer: 0,
+    statReward,
+    powerScale,
     status: {
       bleedTimer: 0,
       bleedDps: 0,
@@ -177,7 +200,7 @@ function createInitialEnemies(spawns: readonly EnemySpawnSpec[]): EnemyState[] {
     const id = ENEMIES[spec.typeId].isBoss
       ? spec.typeId
       : `${spec.typeId}_${i + 1}`;
-    enemies.push(createEnemyState(id, spec.typeId, x, y));
+    enemies.push(createEnemyState(id, spec.typeId, x, y, spec.statRewardType));
   }
 
   return enemies;
@@ -213,6 +236,10 @@ export class Simulation {
       !this.state.defeatedBosses.includes(enemy.typeId)
     ) {
       this.state.defeatedBosses.push(enemy.typeId);
+    }
+    if (enemy.statReward !== null) {
+      grantLeaderStatBonus(this.state, enemy, this.events);
+      return;
     }
     spawnLootForEnemy(
       this.state,
@@ -313,6 +340,7 @@ export class Simulation {
       companions: [],
       leaderAttackerId: null,
       leaderAttackerTimer: 0,
+      leaderStatBonuses: createInitialLeaderStatBonuses(),
       unlockedWeapons: [...INITIAL_UNLOCKED_WEAPONS],
       unitLoadouts: createInitialUnitLoadouts(),
       waypoint: null,
@@ -653,6 +681,11 @@ export class Simulation {
       defeatedBosses: [...this.state.defeatedBosses],
       unlockedWeapons: [...this.state.unlockedWeapons],
       unitLoadouts,
+      leaderStatBonuses: {
+        hp: this.state.leaderStatBonuses.hp,
+        regen: this.state.leaderStatBonuses.regen,
+        speed: this.state.leaderStatBonuses.speed,
+      },
       fogOfWarBase64: this.fogOfWar.serialize(),
     };
   }
@@ -926,6 +959,19 @@ export class Simulation {
       member.vx = 0;
       member.vy = 0;
     }
+    const sanitizeBonus = (value: unknown, cap: number): number => {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        return 0;
+      }
+      return Math.round(clamp(value, 0, cap) * 1000) / 1000;
+    };
+    const rawBonuses = data.leaderStatBonuses;
+    this.state.leaderStatBonuses = {
+      hp: sanitizeBonus(rawBonuses?.hp, MAX_LEADER_BONUS_HP),
+      regen: sanitizeBonus(rawBonuses?.regen, MAX_LEADER_BONUS_REGEN),
+      speed: sanitizeBonus(rawBonuses?.speed, MAX_LEADER_BONUS_SPEED),
+    };
+
     applyUpgradesToState(this.state);
     syncActiveCompanions(this.state);
     for (let i = 0; i < this.state.companions.length; i++) {

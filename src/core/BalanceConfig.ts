@@ -2,9 +2,11 @@ import type {
   CompanionConfig,
   CompanionId,
   EnemyConfig,
+  EnemyPowerProfile,
   EnemyTypeId,
   FormationOffset,
   FormationSlot,
+  LeaderBonusStatType,
   SquadMemberConfig,
   SquadMemberId,
   UpgradeConfig,
@@ -57,7 +59,7 @@ export const LEADER_BASE_HP = 120;
 export const LEADER_BASE_HP_REGEN = 0.25;
 export const LEADER_HP_REGEN_STEP = 0.5;
 export const LEADER_CAMP_HEAL_PER_SEC = 45;
-export const LEADER_DEATH_HOLD_DURATION = 1.5;
+export const LEADER_DEATH_HOLD_DURATION = 4.0;
 export const LEADER_RESPAWN_PAN_DURATION = 1.0;
 export const LEADER_RESPAWN_DELAY =
   LEADER_DEATH_HOLD_DURATION + LEADER_RESPAWN_PAN_DURATION;
@@ -103,7 +105,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponConfig>> = {
     name: 'Av Bıçağı',
     damage: 16,
     cooldown: 0.65,
-    range: 76,
+    range: 140,
     maxTargets: 1,
     arcAngle: Math.PI / 3,
     animType: 'thrust',
@@ -120,7 +122,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponConfig>> = {
     name: 'El Baltası',
     damage: 38,
     cooldown: 1.18,
-    range: 84,
+    range: 155,
     maxTargets: 2,
     arcAngle: Math.PI * 0.75,
     animType: 'chop',
@@ -135,7 +137,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponConfig>> = {
     name: 'Kısa Yay',
     damage: 22,
     cooldown: 1.35,
-    range: 240,
+    range: 325,
     maxTargets: 1,
     arcAngle: Math.PI / 8,
     animType: 'shoot',
@@ -152,7 +154,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponConfig>> = {
     name: 'Ağır Balta',
     damage: 56,
     cooldown: 1.95,
-    range: 94,
+    range: 170,
     maxTargets: 2,
     arcAngle: Math.PI * 0.85,
     animType: 'chop',
@@ -168,7 +170,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponConfig>> = {
     name: 'Demir Gürz',
     damage: 46,
     cooldown: 1.75,
-    range: 84,
+    range: 155,
     maxTargets: 1,
     arcAngle: Math.PI * 0.65,
     animType: 'swing',
@@ -185,7 +187,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponConfig>> = {
     name: 'Av Mızrağı',
     damage: 35,
     cooldown: 1.48,
-    range: 165,
+    range: 230,
     maxTargets: 3,
     arcAngle: Math.PI / 6,
     animType: 'thrust',
@@ -343,8 +345,8 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 1.2,
     aggroRange: 105,
     leashRange: 380,
-    respawnDelay: 6,
-    drops: { leather: 3, iron: 0, gold: 2 },
+    respawnDelay: 18,
+    drops: { leather: 7, iron: 0, gold: 4 },
   },
   bandit_rookie: {
     id: 'bandit_rookie',
@@ -359,8 +361,8 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 1.1,
     aggroRange: 110,
     leashRange: 420,
-    respawnDelay: 7,
-    drops: { leather: 0, iron: 3, gold: 2 },
+    respawnDelay: 20,
+    drops: { leather: 0, iron: 7, gold: 4 },
   },
   boss_redback: {
     id: 'boss_redback',
@@ -375,7 +377,7 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 1.1,
     aggroRange: 140,
     leashRange: 440,
-    respawnDelay: 45,
+    respawnDelay: 60,
     drops: { leather: 10, iron: 6, gold: 15 },
     telegraphDuration: 1.2,
     telegraphRadius: 95,
@@ -397,8 +399,8 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 1.3,
     aggroRange: 105,
     leashRange: 400,
-    respawnDelay: 7,
-    drops: { leather: 10, iron: 0, gold: 4 },
+    respawnDelay: 22,
+    drops: { leather: 22, iron: 0, gold: 11 },
   },
   poacher: {
     id: 'poacher',
@@ -413,8 +415,8 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 1.15,
     aggroRange: 115,
     leashRange: 440,
-    respawnDelay: 8,
-    drops: { leather: 0, iron: 8, gold: 7 },
+    respawnDelay: 24,
+    drops: { leather: 0, iron: 21, gold: 17 },
   },
   boss_ironjaw: {
     id: 'boss_ironjaw',
@@ -429,7 +431,7 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 1.2,
     aggroRange: 145,
     leashRange: 460,
-    respawnDelay: 45,
+    respawnDelay: 60,
     drops: { leather: 24, iron: 26, gold: 50 },
     telegraphDuration: 1.25,
     telegraphRadius: 110,
@@ -451,8 +453,8 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 1.0,
     aggroRange: 115,
     leashRange: 450,
-    respawnDelay: 8,
-    drops: { leather: 23, iron: 0, gold: 11 },
+    respawnDelay: 26,
+    drops: { leather: 28, iron: 0, gold: 14 },
   },
   shield_bandit: {
     id: 'shield_bandit',
@@ -467,8 +469,8 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 1.25,
     aggroRange: 110,
     leashRange: 440,
-    respawnDelay: 9,
-    drops: { leather: 0, iron: 23, gold: 20 },
+    respawnDelay: 28,
+    drops: { leather: 0, iron: 28, gold: 25 },
   },
   boss_canyon_juggernaut: {
     id: 'boss_canyon_juggernaut',
@@ -483,7 +485,7 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 1.3,
     aggroRange: 150,
     leashRange: 480,
-    respawnDelay: 45,
+    respawnDelay: 60,
     drops: { leather: 80, iron: 90, gold: 170 },
     telegraphDuration: 1.3,
     telegraphRadius: 120,
@@ -505,8 +507,8 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 0.95,
     aggroRange: 120,
     leashRange: 480,
-    respawnDelay: 9,
-    drops: { leather: 76, iron: 0, gold: 38 },
+    respawnDelay: 30,
+    drops: { leather: 92, iron: 0, gold: 46 },
   },
   northern_raider: {
     id: 'northern_raider',
@@ -521,8 +523,8 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 1.15,
     aggroRange: 115,
     leashRange: 480,
-    respawnDelay: 10,
-    drops: { leather: 0, iron: 78, gold: 66 },
+    respawnDelay: 32,
+    drops: { leather: 0, iron: 94, gold: 80 },
   },
   boss_frost_warlord: {
     id: 'boss_frost_warlord',
@@ -537,7 +539,7 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     attackCooldown: 1.25,
     aggroRange: 155,
     leashRange: 520,
-    respawnDelay: 45,
+    respawnDelay: 60,
     drops: { leather: 260, iron: 290, gold: 560 },
     telegraphDuration: 1.35,
     telegraphRadius: 130,
@@ -555,6 +557,45 @@ export const ENEMY_PATROL_MOVE_MAX = 3.2;
 export const ENEMY_PATROL_TURN_RATE_MAX = 1.15;
 export const ENEMY_PATROL_HOME_STEER_STRENGTH = 2.6;
 export const ENEMY_PATROL_ARRIVE_EPSILON = 6;
+
+export const STAT_CARRIER_PROFILES: Readonly<
+  Record<LeaderBonusStatType, EnemyPowerProfile>
+> = {
+  hp: {
+    stat: 'hp',
+    hpMultiplier: 1.65,
+    damageMultiplier: 1.2,
+    speedMultiplier: 0.95,
+    visualScaleMultiplier: 1.12,
+  },
+  regen: {
+    stat: 'regen',
+    hpMultiplier: 1.45,
+    damageMultiplier: 1.25,
+    speedMultiplier: 1.0,
+    visualScaleMultiplier: 1.08,
+  },
+  speed: {
+    stat: 'speed',
+    hpMultiplier: 1.3,
+    damageMultiplier: 1.3,
+    speedMultiplier: 1.15,
+    visualScaleMultiplier: 1.04,
+  },
+};
+
+export const STAT_CARRIER_REWARDS_BY_ZONE: Readonly<
+  Record<ZoneId, Readonly<Record<LeaderBonusStatType, number>>>
+> = {
+  1: { hp: 3, regen: 0.5, speed: 0.5 },
+  2: { hp: 6, regen: 1.0, speed: 1.0 },
+  3: { hp: 12, regen: 1.8, speed: 1.6 },
+  4: { hp: 24, regen: 3.0, speed: 2.5 },
+};
+
+export const MAX_LEADER_BONUS_HP = 5000;
+export const MAX_LEADER_BONUS_REGEN = 100;
+export const MAX_LEADER_BONUS_SPEED = 80;
 
 export const LOOT_SCATTER_RADIUS_MIN = 14;
 export const LOOT_SCATTER_RADIUS_MAX = 34;
@@ -857,6 +898,11 @@ export const BALANCE = {
   ENEMY_PATROL_TURN_RATE_MAX,
   ENEMY_PATROL_HOME_STEER_STRENGTH,
   ENEMY_PATROL_ARRIVE_EPSILON,
+  STAT_CARRIER_PROFILES,
+  STAT_CARRIER_REWARDS_BY_ZONE,
+  MAX_LEADER_BONUS_HP,
+  MAX_LEADER_BONUS_REGEN,
+  MAX_LEADER_BONUS_SPEED,
   LOOT_SCATTER_RADIUS_MIN,
   LOOT_SCATTER_RADIUS_MAX,
   LOOT_FLY_DURATION,

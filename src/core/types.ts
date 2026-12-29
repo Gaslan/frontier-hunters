@@ -164,10 +164,32 @@ export interface MovementResolution {
   collided: boolean;
 }
 
+export type LeaderBonusStatType = 'hp' | 'regen' | 'speed';
+
+export interface LeaderStatBonuses {
+  hp: number;
+  regen: number;
+  speed: number;
+}
+
+export interface EnemyStatReward {
+  readonly stat: LeaderBonusStatType;
+  readonly amount: number;
+}
+
+export interface EnemyPowerProfile {
+  readonly stat: LeaderBonusStatType;
+  readonly hpMultiplier: number;
+  readonly damageMultiplier: number;
+  readonly speedMultiplier: number;
+  readonly visualScaleMultiplier: number;
+}
+
 export interface EnemySpawnSpec {
   readonly typeId: EnemyTypeId;
   readonly x: number;
   readonly y: number;
+  readonly statRewardType?: LeaderBonusStatType;
 }
 
 export interface SaveData {
@@ -182,6 +204,7 @@ export interface SaveData {
   defeatedBosses?: EnemyTypeId[];
   unlockedWeapons?: WeaponId[];
   unitLoadouts?: Record<string, UnitLoadout>;
+  leaderStatBonuses?: Partial<LeaderStatBonuses>;
   fogOfWarBase64?: string;
 }
 
@@ -357,6 +380,8 @@ export interface EnemyState extends SpatialItem {
   patrolMoveDuration: number;
   patrolSpeedFactor: number;
   respawnTimer: number;
+  statReward: EnemyStatReward | null;
+  powerScale: number;
   status: EnemyStatusEffects;
 }
 
@@ -410,6 +435,7 @@ export interface GameState {
   companions: CompanionState[];
   leaderAttackerId: string | null;
   leaderAttackerTimer: number;
+  leaderStatBonuses: LeaderStatBonuses;
   unlockedWeapons: WeaponId[];
   unitLoadouts: Record<string, UnitLoadout>;
   waypoint: Vec2 | null;
@@ -442,6 +468,14 @@ export interface TargetDefeatedEvent {
   y: number;
 }
 
+export interface EnemyRespawnedEvent {
+  enemyId: string;
+  typeId: EnemyTypeId;
+  x: number;
+  y: number;
+  isBoss: boolean;
+}
+
 export interface EnemyAttackEvent {
   enemyId: string;
   damage: number;
@@ -469,11 +503,21 @@ export interface LeaderRespawnedEvent {
   y: number;
 }
 
+export interface LeaderStatGainedEvent {
+  enemyId: string;
+  stat: LeaderBonusStatType;
+  amount: number;
+  totalBonus: number;
+  x: number;
+  y: number;
+}
+
 export interface LootSpawnedEvent {
   lootId: string;
   resourceType: ResourceType;
   x: number;
   y: number;
+  sourceEnemyId?: string;
 }
 
 export interface LootCollectedEvent {
@@ -585,10 +629,12 @@ export interface CoreEventMap {
   'enemy:statusApplied': EnemyStatusAppliedEvent;
   'target:hit': TargetHitEvent;
   'target:defeated': TargetDefeatedEvent;
+  'enemy:respawned': EnemyRespawnedEvent;
   'enemy:attack': EnemyAttackEvent;
   'leader:hit': LeaderHitEvent;
   'leader:defeated': LeaderDefeatedEvent;
   'leader:respawned': LeaderRespawnedEvent;
+  'leader:statGained': LeaderStatGainedEvent;
   'loot:spawned': LootSpawnedEvent;
   'loot:collected': LootCollectedEvent;
   'camp:delivered': CampDeliveredEvent;

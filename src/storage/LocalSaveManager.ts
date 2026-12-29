@@ -20,6 +20,7 @@ import type { Simulation } from '../core/Simulation';
 import type {
   CompanionId,
   EnemyTypeId,
+  LeaderStatBonuses,
   ResourceBundle,
   SaveData,
   SquadMemberId,
@@ -53,6 +54,13 @@ function readSafeNonNegInt(value: unknown): number {
     return 0;
   }
   return Math.floor(value);
+}
+
+function readSafeNonNegFloat(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return 0;
+  }
+  return Math.round(value * 1000) / 1000;
 }
 
 function isCompanionId(value: unknown): value is CompanionId {
@@ -239,6 +247,16 @@ function parseSaveData(raw: unknown): SaveData | null {
     }
   }
 
+  let leaderStatBonuses: Partial<LeaderStatBonuses> | undefined;
+  const rawBonuses = raw['leaderStatBonuses'];
+  if (isRecord(rawBonuses)) {
+    leaderStatBonuses = {
+      hp: readSafeNonNegFloat(rawBonuses['hp']),
+      regen: readSafeNonNegFloat(rawBonuses['regen']),
+      speed: readSafeNonNegFloat(rawBonuses['speed']),
+    };
+  }
+
   const rawFog = raw['fogOfWarBase64'];
   const fogOfWarBase64 =
     typeof rawFog === 'string' && rawFog.length > 0 ? rawFog : undefined;
@@ -255,6 +273,7 @@ function parseSaveData(raw: unknown): SaveData | null {
     unlockedWeapons,
     ...(unitCompanions !== undefined ? { unitCompanions } : {}),
     ...(unitLoadouts !== undefined ? { unitLoadouts } : {}),
+    ...(leaderStatBonuses !== undefined ? { leaderStatBonuses } : {}),
     ...(fogOfWarBase64 !== undefined ? { fogOfWarBase64 } : {}),
   };
 }
@@ -334,6 +353,7 @@ export class LocalSaveManager {
       simulation.events.on('zone:unlocked', persist),
       simulation.events.on('weapon:unlocked', persist),
       simulation.events.on('unit:loadoutChanged', persist),
+      simulation.events.on('leader:statGained', persist),
       simulation.events.on('target:defeated', (event) => {
         if (BOSS_IDS.includes(event.targetId as EnemyTypeId)) {
           persist();

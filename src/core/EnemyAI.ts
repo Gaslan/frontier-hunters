@@ -502,6 +502,13 @@ export function updateEnemies(
           enemy.telegraphCooldownTimer = 0;
           enemy.aiState = 'PATROL';
           clearEnemyStatus(enemy.status);
+          eventBus.emit('enemy:respawned', {
+            enemyId: enemy.id,
+            typeId: enemy.typeId,
+            x: enemy.spawnX,
+            y: enemy.spawnY,
+            isBoss: enemy.isBoss,
+          });
         }
       }
       continue;

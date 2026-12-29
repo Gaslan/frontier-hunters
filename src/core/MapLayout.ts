@@ -163,71 +163,54 @@ const BOSS_ARENAS: readonly Vec2[] = [
 
 const RAW_ENEMY_SPAWNS: readonly EnemySpawnSpec[] = [
   // Zone 1 — North (Sınır Ormanı, Leather focus)
-  { typeId: 'wild_boar', x: -160, y: -740 },
-  { typeId: 'wild_boar', x: 170, y: -780 },
-  { typeId: 'wild_boar', x: -280, y: -1020 },
-  { typeId: 'wild_boar', x: 270, y: -1090 },
-  { typeId: 'wild_boar', x: -190, y: -1360 },
-  { typeId: 'wild_boar', x: 220, y: -1460 },
-  { typeId: 'wild_boar', x: 150, y: -2280 },
+  { typeId: 'wild_boar', x: -170, y: -760 },
+  { typeId: 'wild_boar', x: 240, y: -1080 },
+  { typeId: 'wild_boar', x: -210, y: -1390, statRewardType: 'hp' },
+  { typeId: 'wild_boar', x: 160, y: -2260 },
 
-  { typeId: 'bandit_rookie', x: 150, y: -880 },
-  { typeId: 'bandit_rookie', x: -180, y: -1160 },
-  { typeId: 'bandit_rookie', x: 250, y: -1290 },
-  { typeId: 'bandit_rookie', x: -260, y: -1580 },
-  { typeId: 'bandit_rookie', x: 220, y: -1620 },
-  { typeId: 'bandit_rookie', x: -180, y: -2300 },
+  { typeId: 'bandit_rookie', x: 165, y: -860 },
+  { typeId: 'bandit_rookie', x: -200, y: -1160, statRewardType: 'regen' },
+  { typeId: 'bandit_rookie', x: 230, y: -1540 },
+  { typeId: 'bandit_rookie', x: -185, y: -2290, statRewardType: 'speed' },
 
   { typeId: 'boss_redback', x: 0, y: -1850 },
 
   // Zone 2 — East (Eski Taş Ocağı, Iron focus)
-  { typeId: 'poacher', x: 760, y: -150 },
-  { typeId: 'poacher', x: 840, y: 180 },
-  { typeId: 'poacher', x: 1120, y: -210 },
-  { typeId: 'poacher', x: 1280, y: 200 },
-  { typeId: 'poacher', x: 1560, y: -180 },
-  { typeId: 'poacher', x: 1740, y: 170 },
+  { typeId: 'poacher', x: 780, y: -160 },
+  { typeId: 'poacher', x: 1160, y: -210 },
+  { typeId: 'poacher', x: 1590, y: -180, statRewardType: 'speed' },
   { typeId: 'poacher', x: 2480, y: -190 },
 
-  { typeId: 'swamp_bear', x: 960, y: -260 },
-  { typeId: 'swamp_bear', x: 1180, y: 280 },
-  { typeId: 'swamp_bear', x: 1480, y: 260 },
-  { typeId: 'swamp_bear', x: 1760, y: -240 },
-  { typeId: 'swamp_bear', x: 2460, y: 210 },
+  { typeId: 'swamp_bear', x: 940, y: 210 },
+  { typeId: 'swamp_bear', x: 1340, y: 240, statRewardType: 'hp' },
+  { typeId: 'swamp_bear', x: 1760, y: 190 },
+  { typeId: 'swamp_bear', x: 2460, y: 210, statRewardType: 'regen' },
 
   { typeId: 'boss_ironjaw', x: 2100, y: 0 },
 
   // Zone 3 — West (Göl Kıyısı & Bataklık, Gold focus)
-  { typeId: 'shield_bandit', x: -780, y: 160 },
-  { typeId: 'shield_bandit', x: -940, y: -170 },
-  { typeId: 'shield_bandit', x: -1280, y: 190 },
-  { typeId: 'shield_bandit', x: -1560, y: -160 },
-  { typeId: 'shield_bandit', x: -1820, y: 190 },
-  { typeId: 'shield_bandit', x: -2540, y: -180 },
+  { typeId: 'shield_bandit', x: -800, y: 165 },
+  { typeId: 'shield_bandit', x: -1280, y: 195, statRewardType: 'hp' },
+  { typeId: 'shield_bandit', x: -1780, y: 190 },
+  { typeId: 'shield_bandit', x: -2540, y: -180, statRewardType: 'regen' },
 
-  { typeId: 'canyon_puma', x: -860, y: -240 },
-  { typeId: 'canyon_puma', x: -1180, y: -240 },
-  { typeId: 'canyon_puma', x: -1460, y: 260 },
-  { typeId: 'canyon_puma', x: -1790, y: -230 },
-  { typeId: 'canyon_puma', x: -2010, y: 210 },
+  { typeId: 'canyon_puma', x: -940, y: -210 },
+  { typeId: 'canyon_puma', x: -1460, y: -210, statRewardType: 'speed' },
+  { typeId: 'canyon_puma', x: -1920, y: -210 },
   { typeId: 'canyon_puma', x: -2560, y: 210 },
 
   { typeId: 'boss_canyon_juggernaut', x: -2250, y: 0 },
 
   // Zone 4 — South (Kızıl Kanyon & Karlı Zirve, Mixed high-tier)
-  { typeId: 'white_wolf', x: -190, y: 820 },
-  { typeId: 'white_wolf', x: 210, y: 960 },
-  { typeId: 'white_wolf', x: -260, y: 1340 },
-  { typeId: 'white_wolf', x: 250, y: 1620 },
-  { typeId: 'white_wolf', x: -220, y: 1980 },
-  { typeId: 'white_wolf', x: 260, y: 2260 },
+  { typeId: 'white_wolf', x: -200, y: 860 },
+  { typeId: 'white_wolf', x: 240, y: 1340, statRewardType: 'speed' },
+  { typeId: 'white_wolf', x: -220, y: 1940, statRewardType: 'regen' },
+  { typeId: 'white_wolf', x: 250, y: 2260 },
 
-  { typeId: 'northern_raider', x: 180, y: 840 },
-  { typeId: 'northern_raider', x: -200, y: 1120 },
-  { typeId: 'northern_raider', x: 230, y: 1360 },
-  { typeId: 'northern_raider', x: -240, y: 1680 },
-  { typeId: 'northern_raider', x: 220, y: 2020 },
-  { typeId: 'northern_raider', x: -240, y: 2320 },
+  { typeId: 'northern_raider', x: 195, y: 920 },
+  { typeId: 'northern_raider', x: -210, y: 1380, statRewardType: 'hp' },
+  { typeId: 'northern_raider', x: 225, y: 1980 },
+  { typeId: 'northern_raider', x: -240, y: 2300 },
 
   { typeId: 'boss_frost_warlord', x: 0, y: 2600 },
 ];
@@ -372,7 +355,16 @@ export function createWorldMapLayout(seed: number = WORLD_MAP_SEED): WorldMapLay
         }
       }
     }
-    enemySpawns.push({ typeId: spec.typeId, x: Math.round(sx), y: Math.round(sy) });
+    enemySpawns.push(
+      spec.statRewardType
+        ? {
+            typeId: spec.typeId,
+            x: Math.round(sx),
+            y: Math.round(sy),
+            statRewardType: spec.statRewardType,
+          }
+        : { typeId: spec.typeId, x: Math.round(sx), y: Math.round(sy) }
+    );
   }
 
   // 4. Deterministic procedural trees & small decorative rocks across all 4 zones

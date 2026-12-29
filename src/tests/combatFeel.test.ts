@@ -6,7 +6,10 @@ import {
   LEADER_BASE_HP_REGEN,
   LEADER_BASE_SPEED,
   LEADER_CAMP_HEAL_PER_SEC,
+  LEADER_DEATH_HOLD_DURATION,
   LEADER_HP_REGEN_STEP,
+  LEADER_RESPAWN_DELAY,
+  LEADER_RESPAWN_PAN_DURATION,
   LEADER_UNIT_ID,
   SQUAD_PASSIVE_ATTACK_SPEED_BONUS,
   UPGRADES,
@@ -31,29 +34,76 @@ describe('Combat Feel — Movement Speed, Melee Reach & Standoff Distance', () =
     expect(sim.getState().leader.x - startX).toBeCloseTo(110, 3);
   });
 
-  it('does not hit an enemy standing 100px away with hand_axe or hunting_knife', () => {
+  it('hits an enemy standing 115px away with starting melee weapons and ignores enemies well outside reach', () => {
     const sim = new Simulation({ enemies: [] });
     const state = sim.getState();
     const { leader, enemies } = state;
 
+    expect(WEAPONS.hunting_knife.range).toBeGreaterThanOrEqual(120);
+    expect(WEAPONS.hand_axe.range).toBeGreaterThanOrEqual(135);
+
+    const midEnemy = createEnemyState(
+      'mid_boar',
+      'wild_boar',
+      leader.x + 115,
+      leader.y
+    );
+    midEnemy.patrolWaitTimer = 20;
+
     const farEnemy = createEnemyState(
       'far_boar',
       'wild_boar',
-      leader.x + 100,
+      leader.x - (WEAPONS.hand_axe.range + 30),
       leader.y
     );
     farEnemy.patrolWaitTimer = 20;
-    enemies.push(farEnemy);
+    enemies.push(midEnemy, farEnemy);
 
-    expect(WEAPONS.hunting_knife.range).toBeLessThan(100);
-    expect(WEAPONS.hand_axe.range).toBeLessThan(100);
-
-    const startHp = farEnemy.hp;
+    const midStartHp = midEnemy.hp;
+    const farStartHp = farEnemy.hp;
     for (let i = 0; i < 60; i++) {
       sim.step(FIXED_DT);
     }
 
-    expect(farEnemy.hp).toBe(startHp);
+    expect(midEnemy.hp).toBeLessThan(midStartHp);
+    expect(farEnemy.hp).toBe(farStartHp);
+  });
+
+  it('holds defeated leader at death spot longer than the 3.667s Death animation before panning to camp', () => {
+    expect(LEADER_DEATH_HOLD_DURATION).toBeGreaterThanOrEqual(3.8);
+    expect(LEADER_RESPAWN_DELAY).toBeCloseTo(
+      LEADER_DEATH_HOLD_DURATION + LEADER_RESPAWN_PAN_DURATION,
+      6
+    );
+
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
+    const state = sim.getState();
+    const { leader, campCenter, campRadius, enemies } = state;
+
+    const deathX = campCenter.x + campRadius + 240;
+    const deathY = campCenter.y;
+    leader.x = deathX;
+    leader.y = deathY;
+    leader.hp = 1;
+    leader.leftHand.cooldownRemaining = 999;
+    leader.rightHand.cooldownRemaining = 999;
+
+    const killer = createEnemyState('killer_bandit', 'bandit_rookie', deathX + 30, deathY);
+    enemies.push(killer);
+
+    // Lethal hit
+    sim.step(FIXED_DT);
+    expect(leader.hp).toBe(0);
+
+    // Advance 3.7s (222 ticks): full Death clip finishes while still holding before camera pan starts
+    for (let i = 0; i < 222; i++) {
+      sim.step(FIXED_DT);
+    }
+    expect(leader.hp).toBe(0);
+    expect(leader.x).toBeCloseTo(deathX, 2);
+    expect(leader.y).toBeCloseTo(deathY, 2);
+    expect(leader.respawnTimer).toBeGreaterThan(LEADER_RESPAWN_PAN_DURATION);
+    expect(state.isInCamp).toBe(false);
   });
 
   it('stops chasing enemy at standoff distance, attacks, and holds constant distance while both are stationary', () => {

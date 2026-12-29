@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   COMPANION_IDS,
   COMPANIONS,
@@ -14,6 +14,7 @@ import type {
   CampStationId,
   CompanionId,
   HandSlot,
+  LeaderStatBonuses,
   ResourceBundle,
   ResourceType,
   SquadMemberId,
@@ -24,6 +25,7 @@ import type {
 } from '../../core/types';
 import {
   CompanionIcon,
+  InventoryIcon,
   ResourceIcon,
   StationIcon,
   UnitRoleIcon,
@@ -33,6 +35,8 @@ import { AnvilPanel } from './AnvilPanel';
 
 interface CampUpgradeModalProps {
   station: CampStationId;
+  stationBadges: Readonly<Record<CampStationId, boolean>>;
+  onSelectStation: (station: CampStationId) => void;
   bank: Readonly<ResourceBundle>;
   upgrades: Readonly<UpgradeLevels>;
   unlockedCompanions: readonly CompanionId[];
@@ -41,6 +45,7 @@ interface CampUpgradeModalProps {
   unlockedWeapons: readonly WeaponId[];
   unitLoadouts: Readonly<Record<string, UnitLoadout>>;
   leaderMaxCompanionSlots: number;
+  leaderStatBonuses: Readonly<LeaderStatBonuses>;
   onPurchase: (upgradeId: UpgradeId) => void;
   onUnlockWeapon: (weaponId: WeaponId) => void;
   onEquipWeapon: (
@@ -83,8 +88,19 @@ const STATION_META: Readonly<Record<CampStationId, StationMeta>> = {
   },
 };
 
+const INVENTORY_TABS: readonly {
+  readonly id: CampStationId;
+  readonly label: string;
+}[] = [
+  { id: 'campfire', label: 'Kamp Ateşi' },
+  { id: 'anvil', label: 'Demirci Örsü' },
+  { id: 'kennel', label: 'Barınak' },
+];
+
 export function CampUpgradeModal({
   station,
+  stationBadges,
+  onSelectStation,
   bank,
   upgrades,
   unlockedCompanions,
@@ -93,6 +109,7 @@ export function CampUpgradeModal({
   unlockedWeapons,
   unitLoadouts,
   leaderMaxCompanionSlots,
+  leaderStatBonuses,
   onPurchase,
   onUnlockWeapon,
   onEquipWeapon,
@@ -103,6 +120,18 @@ export function CampUpgradeModal({
   onClose,
 }: CampUpgradeModalProps) {
   const [selectedUnitId, setSelectedUnitId] = useState<string>(LEADER_UNIT_ID);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [onClose]);
 
   const meta = STATION_META[station];
   const stationUpgrades = UPGRADE_IDS.map((id) => UPGRADES[id]).filter(
@@ -123,6 +152,9 @@ export function CampUpgradeModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Envanter"
       className="pointer-events-auto absolute inset-0 z-30 flex flex-col justify-end bg-black/60 backdrop-blur-[2px]"
       onPointerDown={(e) => {
         e.stopPropagation();
@@ -132,7 +164,7 @@ export function CampUpgradeModal({
       }}
     >
       <div
-        className="game-panel animate-sheet-up flex max-h-[74%] flex-col rounded-t-3xl px-3.5 pt-2 text-[#f2e8cf]"
+        className="game-panel animate-sheet-up flex max-h-[82%] flex-col rounded-t-3xl px-3.5 pt-2 text-[#f2e8cf]"
         style={{ paddingBottom: 'max(0.95rem, env(safe-area-inset-bottom))' }}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -143,14 +175,14 @@ export function CampUpgradeModal({
         <div className="flex items-center justify-between gap-2 border-b border-[#e3b26f]/20 pb-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="game-slot flex h-11 w-11 shrink-0 items-center justify-center rounded-xl">
-              <StationIcon station={station} className="h-7 w-7" />
+              <InventoryIcon className="h-7 w-7" />
             </div>
             <div className="min-w-0">
               <h2 className="game-text-shadow truncate text-base font-black tracking-wide text-[#fef3c7]">
-                {meta.title}
+                Envanter
               </h2>
               <p className={`truncate text-[10px] font-semibold ${meta.accentText} opacity-85`}>
-                {meta.subtitle}
+                {meta.title} · {meta.subtitle}
               </p>
             </div>
           </div>
@@ -172,6 +204,36 @@ export function CampUpgradeModal({
               ✕
             </button>
           </div>
+        </div>
+
+        {/* Pinned 3-Tab Switcher Bar */}
+        <div className="game-slot mt-2.5 grid shrink-0 grid-cols-3 gap-1.5 rounded-2xl p-1">
+          {INVENTORY_TABS.map((tab) => {
+            const isSelected = tab.id === station;
+            const hasBadge = stationBadges[tab.id];
+
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onSelectStation(tab.id)}
+                className={
+                  isSelected
+                    ? 'game-btn-gold relative flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[11px] font-black leading-tight text-[#1f1306]'
+                    : 'game-btn-dark relative flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[11px] font-extrabold leading-tight text-[#d9d0bd]'
+                }
+              >
+                {hasBadge && (
+                  <span
+                    aria-label="Yükseltme mevcut"
+                    className="animate-badge-glow absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#fbbf24]"
+                  />
+                )}
+                <StationIcon station={tab.id} className="h-4 w-4 shrink-0" />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {station === 'anvil' ? (
@@ -212,10 +274,39 @@ export function CampUpgradeModal({
 
                   {/* Info + progress bar */}
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="game-text-shadow truncate text-sm font-extrabold text-[#fef3c7]">
                         {cfg.name}
                       </span>
+                      {(() => {
+                        const huntBonus =
+                          cfg.id === 'leader_hp'
+                            ? leaderStatBonuses.hp
+                            : cfg.id === 'leader_regen'
+                              ? leaderStatBonuses.regen
+                              : cfg.id === 'leader_speed'
+                                ? leaderStatBonuses.speed
+                                : 0;
+                        if (huntBonus <= 0) {
+                          return null;
+                        }
+                        const badgeClass =
+                          cfg.id === 'leader_hp'
+                            ? 'border-[#ef4444]/60 bg-[#7f1d1d]/70 text-[#fecaca]'
+                            : cfg.id === 'leader_regen'
+                              ? 'border-[#22c55e]/60 bg-[#14532d]/70 text-[#bbf7d0]'
+                              : 'border-[#f59e0b]/60 bg-[#78350f]/70 text-[#fef08a]';
+                        const formatted = Number.isInteger(huntBonus)
+                          ? `+${huntBonus}`
+                          : `+${Number(huntBonus.toFixed(2))}`;
+                        return (
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-black leading-none ${badgeClass}`}
+                          >
+                            {formatted} Av
+                          </span>
+                        );
+                      })()}
                     </div>
                     <p className="mt-0.5 text-[11px] font-semibold text-[#c9beaa]">
                       {cfg.description}

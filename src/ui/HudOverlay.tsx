@@ -20,6 +20,7 @@ import type {
   CompanionId,
   EnemyTypeId,
   HandSlot,
+  LeaderStatBonuses,
   ResourceBundle,
   SquadMemberId,
   UnitLoadout,
@@ -29,16 +30,16 @@ import type {
   ZoneGateState,
   ZoneId,
 } from '../core/types';
-import type { EffectsQuality } from '../render/PixiApp';
+import type { EffectsQuality, PendingVisualRewards } from '../render/ThreeApp';
 import {
   AudioIcon,
   BackpackIcon,
+  InventoryIcon,
   LockIcon,
   ResetIcon,
   ResourceIcon,
   SkullIcon,
   SparkBoltIcon,
-  StationIcon,
 } from './GameIcons';
 import { CampUpgradeModal } from './modals/CampUpgradeModal';
 import { MinimapWidget } from './MinimapWidget';
@@ -51,6 +52,7 @@ interface HudOverlayProps {
   onToggleEffectsQuality: () => void;
   onPausedChange?: (paused: boolean) => void;
   onResetProgress?: () => void;
+  getPendingVisualRewards?: () => Readonly<PendingVisualRewards> | null;
 }
 
 const RESET_CONFIRM_TIMEOUT_MS = 3000;
@@ -73,20 +75,16 @@ interface HudSnapshot {
   unlockedZones: ZoneId[];
   defeatedBosses: EnemyTypeId[];
   leaderMaxCompanionSlots: number;
+  leaderStatBonuses: LeaderStatBonuses;
   nearbyLockedGate: ZoneGateState | null;
 }
 
-const CAMP_STATIONS: readonly {
-  readonly id: CampStationId;
-  readonly label: string;
-}[] = [
-  { id: 'campfire', label: 'Kamp Ateşi' },
-  { id: 'anvil', label: 'Demirci Örsü' },
-  { id: 'kennel', label: 'Barınak' },
-];
-
-function readSnapshot(simulation: Simulation): HudSnapshot {
+function readSnapshot(
+  simulation: Simulation,
+  getPendingVisualRewards?: () => Readonly<PendingVisualRewards> | null
+): HudSnapshot {
   const state = simulation.getState();
+  const pending = getPendingVisualRewards?.() ?? null;
   const unitCompanions: Record<string, CompanionId[]> = {};
   const unitIds = Object.keys(state.unitCompanions);
   for (let i = 0; i < unitIds.length; i++) {
@@ -123,7 +121,7 @@ function readSnapshot(simulation: Simulation): HudSnapshot {
     leather: state.bank.leather,
     iron: state.bank.iron,
     gold: state.bank.gold,
-    cargoLoad: state.cargo.currentLoad,
+    cargoLoad: Math.max(0, state.cargo.currentLoad - (pending?.cargoLoad ?? 0)),
     cargoCapacity: state.cargo.maxCapacity,
     inCamp: state.isInCamp,
     upgrades: {
@@ -149,6 +147,11 @@ function readSnapshot(simulation: Simulation): HudSnapshot {
     unlockedZones: [...state.unlockedZones],
     defeatedBosses: [...state.defeatedBosses],
     leaderMaxCompanionSlots: state.leaderMaxCompanionSlots,
+    leaderStatBonuses: {
+      hp: Math.max(0, state.leaderStatBonuses.hp - (pending?.statHp ?? 0)),
+      regen: Math.max(0, state.leaderStatBonuses.regen - (pending?.statRegen ?? 0)),
+      speed: Math.max(0, state.leaderStatBonuses.speed - (pending?.statSpeed ?? 0)),
+    },
     nearbyLockedGate,
   };
 }
@@ -299,9 +302,16 @@ export function HudOverlay({
   onToggleEffectsQuality,
   onPausedChange,
   onResetProgress,
+  getPendingVisualRewards,
 }: HudOverlayProps) {
-  const [hud, setHud] = useState<HudSnapshot>(() => readSnapshot(simulation));
-  const [activeStation, setActiveStation] = useState<CampStationId | null>(null);
+  const getPendingVisualRewardsRef = useRef(getPendingVisualRewards);
+  getPendingVisualRewardsRef.current = getPendingVisualRewards;
+  const [hud, setHud] = useState<HudSnapshot>(() =>
+    readSnapshot(simulation, getPendingVisualRewards)
+  );
+  const [isInventoryOpen, setIsInventoryOpen] = useState<boolean>(false);
+  const [activeStation, setActiveStation] = useState<CampStationId>('campfire');
+  const [isMapOpen, setIsMapOpen] = useState<boolean>(false);
   const [confirmingReset, setConfirmingReset] = useState<boolean>(false);
   const resetTimeoutRef = useRef<number | null>(null);
 
@@ -334,12 +344,14 @@ export function HudOverlay({
       resetTimeoutRef.current = null;
     }
     setConfirmingReset(false);
-    setActiveStation(null);
+    setIsInventoryOpen(false);
+    setIsMapOpen(false);
+    setActiveStation('campfire');
     onResetProgress();
   }, [confirmingReset, onResetProgress]);
 
   const syncHud = useCallback(() => {
-    const next = readSnapshot(simulation);
+    const next = readSnapshot(simulation, getPendingVisualRewardsRef.current);
     setHud((prev) => {
       if (
         prev.leather === next.leather &&
@@ -357,6 +369,9 @@ export function HudOverlay({
         areUnitLoadoutsEqual(prev.unitLoadouts, next.unitLoadouts) &&
         prev.currentZone === next.currentZone &&
         prev.leaderMaxCompanionSlots === next.leaderMaxCompanionSlots &&
+        prev.leaderStatBonuses.hp === next.leaderStatBonuses.hp &&
+        prev.leaderStatBonuses.regen === next.leaderStatBonuses.regen &&
+        prev.leaderStatBonuses.speed === next.leaderStatBonuses.speed &&
         areStringArraysEqual(
           prev.unlockedZones.map(String),
           next.unlockedZones.map(String)
@@ -377,12 +392,33 @@ export function HudOverlay({
     };
   }, [syncHud]);
 
-  // Automatically close any open camp modal when leader leaves camp.
+  const handleMapPausedChange = useCallback((paused: boolean) => {
+    setIsMapOpen(paused);
+  }, []);
+
   useEffect(() => {
-    if (!hud.inCamp) {
-      setActiveStation(null);
-    }
-  }, [hud.inCamp]);
+    onPausedChange?.(isInventoryOpen || isMapOpen);
+  }, [isInventoryOpen, isMapOpen, onPausedChange]);
+
+  useEffect(() => {
+    return () => {
+      onPausedChange?.(false);
+    };
+  }, [onPausedChange]);
+
+  const handleToggleInventory = useCallback(() => {
+    setIsInventoryOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        simulation.setInput({ moveX: 0, moveY: 0 });
+      }
+      return next;
+    });
+  }, [simulation]);
+
+  const handleCloseInventory = useCallback(() => {
+    setIsInventoryOpen(false);
+  }, []);
 
   const handlePurchase = useCallback(
     (upgradeId: UpgradeId) => {
@@ -466,6 +502,34 @@ export function HudOverlay({
     iron: hud.iron,
     gold: hud.gold,
   };
+  const stationBadges: Record<CampStationId, boolean> = {
+    campfire: hasAffordableUpgradeInStation(
+      'campfire',
+      bank,
+      hud.upgrades,
+      hud.unlockedCompanions,
+      hud.unlockedSquadIds,
+      hud.unlockedWeapons
+    ),
+    anvil: hasAffordableUpgradeInStation(
+      'anvil',
+      bank,
+      hud.upgrades,
+      hud.unlockedCompanions,
+      hud.unlockedSquadIds,
+      hud.unlockedWeapons
+    ),
+    kennel: hasAffordableUpgradeInStation(
+      'kennel',
+      bank,
+      hud.upgrades,
+      hud.unlockedCompanions,
+      hud.unlockedSquadIds,
+      hud.unlockedWeapons
+    ),
+  };
+  const hasAnyInventoryBadge =
+    stationBadges.campfire || stationBadges.anvil || stationBadges.kennel;
 
   return (
     <>
@@ -646,70 +710,44 @@ export function HudOverlay({
 
           <MinimapWidget
             simulation={simulation}
-            onPausedChange={onPausedChange}
+            onPausedChange={handleMapPausedChange}
           />
         </div>
       </div>
 
-      {/* Chunky bottom camp dock (visible only while leader is in camp) */}
-      {hud.inCamp && (
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-2.5"
-          style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+      {/* Always-visible right-side Inventory trigger */}
+      <div className="pointer-events-none absolute right-2.5 top-[46%] z-20 -translate-y-1/2">
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={handleToggleInventory}
+          aria-label="Envanteri Aç"
+          aria-expanded={isInventoryOpen}
+          title="Envanter"
+          className={
+            isInventoryOpen
+              ? 'game-btn-gold pointer-events-auto relative flex w-[56px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl px-1.5 py-2 shadow-xl'
+              : 'game-dock-tray pointer-events-auto relative flex w-[56px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl px-1.5 py-2 shadow-xl transition-transform active:scale-95'
+          }
         >
-          <div className="game-dock-tray pointer-events-auto grid grid-cols-3 gap-2 rounded-2xl p-1.5">
-            {CAMP_STATIONS.map((station) => {
-              const hasBadge = hasAffordableUpgradeInStation(
-                station.id,
-                bank,
-                hud.upgrades,
-                hud.unlockedCompanions,
-                hud.unlockedSquadIds,
-                hud.unlockedWeapons
-              );
-              const isSelected = activeStation === station.id;
-
-              return (
-                <button
-                  key={station.id}
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() =>
-                    setActiveStation((prev) =>
-                      prev === station.id ? null : station.id
-                    )
-                  }
-                  className={
-                    isSelected
-                      ? 'game-btn-gold relative -mt-1 flex flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-2 text-center'
-                      : 'game-btn-dark relative flex flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-2 text-center'
-                  }
-                >
-                  {hasBadge && (
-                    <span
-                      aria-label="Yükseltme mevcut"
-                      className="animate-badge-glow absolute -right-1 -top-1 h-3 w-3 rounded-full bg-[#fbbf24]"
-                    />
-                  )}
-                  <StationIcon
-                    station={station.id}
-                    className="h-6 w-6 drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)]"
-                  />
-                  <span
-                    className={
-                      isSelected
-                        ? 'text-[11px] font-black leading-tight tracking-tight text-[#1f1306]'
-                        : 'game-text-shadow text-[11px] font-extrabold leading-tight tracking-tight text-[#f6ead0]'
-                    }
-                  >
-                    {station.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+          {hasAnyInventoryBadge && (
+            <span
+              aria-label="Yükseltme mevcut"
+              className="animate-badge-glow absolute -right-1 -top-1 h-3 w-3 rounded-full bg-[#fbbf24]"
+            />
+          )}
+          <InventoryIcon className="h-7 w-7 drop-shadow-[0_2px_2px_rgba(0,0,0,0.5)]" />
+          <span
+            className={
+              isInventoryOpen
+                ? 'text-[9px] font-black leading-none tracking-tight text-[#1f1306]'
+                : 'game-text-shadow text-[9px] font-extrabold leading-none tracking-tight text-[#f6ead0]'
+            }
+          >
+            Envanter
+          </span>
+        </button>
+      </div>
 
       {/* Sculpted gate unlock plaque (visible when approaching a locked gate outside camp) */}
       {!hud.inCamp && hud.nearbyLockedGate !== null && (() => {
@@ -785,10 +823,12 @@ export function HudOverlay({
         );
       })()}
 
-      {/* Camp upgrade bottom-sheet modal */}
-      {hud.inCamp && activeStation !== null && (
+      {/* Unified Inventory bottom-sheet modal */}
+      {isInventoryOpen && (
         <CampUpgradeModal
           station={activeStation}
+          stationBadges={stationBadges}
+          onSelectStation={setActiveStation}
           bank={bank}
           upgrades={hud.upgrades}
           unlockedCompanions={hud.unlockedCompanions}
@@ -797,6 +837,7 @@ export function HudOverlay({
           unlockedWeapons={hud.unlockedWeapons}
           unitLoadouts={hud.unitLoadouts}
           leaderMaxCompanionSlots={hud.leaderMaxCompanionSlots}
+          leaderStatBonuses={hud.leaderStatBonuses}
           onPurchase={handlePurchase}
           onUnlockWeapon={handleUnlockWeapon}
           onEquipWeapon={handleEquipWeapon}
@@ -804,7 +845,7 @@ export function HudOverlay({
           onAssignCompanion={handleAssignCompanion}
           onUnassignCompanion={handleUnassignCompanion}
           onRecruitSquadMember={handleRecruitSquadMember}
-          onClose={() => setActiveStation(null)}
+          onClose={handleCloseInventory}
         />
       )}
     </>

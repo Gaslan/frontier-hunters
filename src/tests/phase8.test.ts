@@ -20,8 +20,8 @@ import {
   getRegisteredTexture,
   hasRegisteredTexture,
   registerTexture,
-} from '../render/AssetRegistry';
-import type { Texture } from 'pixi.js';
+} from '../render/ProceduralAssets3D';
+import type { Texture } from 'three';
 
 function createMemoryStorage(initial?: Record<string, string>) {
   const map = new Map<string, string>(Object.entries(initial ?? {}));

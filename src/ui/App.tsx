@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SoundManager } from '../audio/SoundManager';
 import { Simulation } from '../core/Simulation';
-import { PixiApp, type EffectsQuality } from '../render/PixiApp';
+import { ThreeApp, type EffectsQuality } from '../render/ThreeApp';
 import { LocalSaveManager } from '../storage/LocalSaveManager';
 import { clearSavedMinimapFog } from '../storage/MinimapFog';
 import { HudOverlay } from './HudOverlay';
@@ -33,7 +33,7 @@ export function App() {
   );
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
-  const pixiAppRef = useRef<PixiApp | null>(null);
+  const threeAppRef = useRef<ThreeApp | null>(null);
   const effectsQualityRef = useRef<EffectsQuality>(effectsQuality);
 
   useEffect(() => {
@@ -44,7 +44,9 @@ export function App() {
   }, [saveManager, simulation]);
 
   useEffect(() => {
-    const detachSound = soundManager.attach(simulation.events);
+    const detachSound = soundManager.attach(simulation.events, {
+      deferLootSound: true,
+    });
     return () => {
       detachSound();
     };
@@ -62,14 +64,21 @@ export function App() {
       return;
     }
 
-    const pixiApp = new PixiApp(host, simulation, effectsQualityRef.current);
-    pixiAppRef.current = pixiApp;
+    const threeApp = new ThreeApp(
+      host,
+      simulation,
+      effectsQualityRef.current,
+      () => {
+        soundManager.playLootCollected();
+      }
+    );
+    threeAppRef.current = threeApp;
 
     return () => {
-      pixiAppRef.current = null;
-      pixiApp.destroy();
+      threeAppRef.current = null;
+      threeApp.destroy();
     };
-  }, [simulation]);
+  }, [simulation, soundManager]);
 
   const handleToggleMute = useCallback(() => {
     soundManager.unlock();
@@ -81,7 +90,7 @@ export function App() {
     setEffectsQuality((prev) => {
       const next: EffectsQuality = prev === 'high' ? 'low' : 'high';
       effectsQualityRef.current = next;
-      pixiAppRef.current?.setEffectsQuality(next);
+      threeAppRef.current?.setHighQuality(next === 'high');
       try {
         window.localStorage.setItem(EFFECTS_QUALITY_STORAGE_KEY, next);
       } catch {
@@ -92,14 +101,19 @@ export function App() {
   }, []);
 
   const handlePausedChange = useCallback((paused: boolean) => {
-    pixiAppRef.current?.setPaused(paused);
+    threeAppRef.current?.setPaused(paused);
   }, []);
+
+  const getPendingVisualRewards = useCallback(
+    () => threeAppRef.current?.getPendingVisualRewards() ?? null,
+    []
+  );
 
   const handleResetProgress = useCallback(() => {
     saveManager.detach();
     saveManager.clear();
     clearSavedMinimapFog();
-    pixiAppRef.current?.setPaused(false);
+    threeAppRef.current?.setPaused(false);
     setSimulation(new Simulation());
     setSessionId((prev) => prev + 1);
   }, [saveManager]);
@@ -117,6 +131,7 @@ export function App() {
           effectsQuality={effectsQuality}
           onToggleEffectsQuality={handleToggleEffectsQuality}
           onPausedChange={handlePausedChange}
+          getPendingVisualRewards={getPendingVisualRewards}
           onResetProgress={import.meta.env.DEV ? handleResetProgress : undefined}
         />
       </div>
