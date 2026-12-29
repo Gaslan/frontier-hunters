@@ -7,7 +7,7 @@ import {
   COMPANION_IDS,
   ENEMIES,
   ENEMY_COMBAT_YIELD_SPEED,
-  GATE_BARRIER_PADDING,
+  FOG_GATE_UNLOCK_REVEAL_RADIUS,
   INITIAL_UNLOCKED_WEAPONS,
   LEADER_BASE_CARGO_CAPACITY,
   LEADER_BASE_HP,
@@ -19,6 +19,7 @@ import {
   LEADER_MAX_COMPANION_SLOTS,
   LEADER_UNIT_ID,
   LEADER_ZONE3_COMPANION_SLOTS,
+  ROAD_SPEED_BONUS,
   SAVE_VERSION,
   SPATIAL_CELL_SIZE,
   SQUAD_MEMBERS,
@@ -26,10 +27,14 @@ import {
   UNIT_BODY_RADIUS,
   UPGRADE_IDS,
   UPGRADES,
+  WAYPOINT_CLEAR_DISTANCE,
   WEAPON_IDS,
   WORLD_HEIGHT,
+  WORLD_MAX_X,
+  WORLD_MAX_Y,
+  WORLD_MIN_X,
+  WORLD_MIN_Y,
   WORLD_WIDTH,
-  ZONES,
   ZONE_IDS,
 } from './BalanceConfig';
 import { updateCombat } from './CombatSystem';
@@ -42,7 +47,6 @@ import {
   equipCompanion as executeEquipCompanion,
   equipWeapon as executeEquipWeapon,
   getUnitMaxCompanionSlots,
-  getZoneIdForY,
   purchaseUpgrade as executePurchaseUpgrade,
   recruitSquadMember as executeRecruitSquadMember,
   spawnLootForEnemy,
@@ -62,27 +66,30 @@ import {
   updateEnemies,
 } from './EnemyAI';
 import { EventBus } from './EventBus';
-import {
-  createInitialObstacles,
-  resolveCircleAgainstObstacles,
-} from './ObstacleSystem';
+import { FogOfWar } from './FogOfWar';
+import { createWorldMapLayout } from './MapLayout';
 import { SpatialGrid } from './SpatialGrid';
-import { updateSquad } from './SquadSystem';
+import { computeFormationTarget, updateSquad } from './SquadSystem';
+import { WorldMap } from './WorldMap';
 import type {
   CompanionId,
   CoreEventMap,
+  EnemySpawnSpec,
   EnemyState,
   EnemyTypeId,
   GameState,
   HandSlot,
   InputState,
   LootDrop,
+  MapObstacle,
+  MovementResolution,
+  RoadPolyline,
   SaveData,
   SquadMemberId,
   UnitLoadout,
   UpgradeId,
+  Vec2,
   WeaponId,
-  WorldObstacle,
   ZoneGateState,
   ZoneId,
 } from './types';
@@ -90,106 +97,15 @@ import type {
 const VELOCITY_EPSILON_SQ = 1e-6;
 const DEFAULT_RNG_SEED = 20261229;
 
-interface EnemySpawnSpec {
-  readonly typeId: EnemyTypeId;
-  readonly x: number;
-  readonly y: number;
-}
-
-// 4-biome layout across WORLD_WIDTH=1600 x WORLD_HEIGHT=4800 (Camp at 800, 4450)
-const INITIAL_ENEMY_LAYOUT: readonly EnemySpawnSpec[] = [
-  // Zone 1 — Sınır Ormanı (y: 3600..4800)
-  { typeId: 'wild_boar', x: 340, y: 4460 },
-  { typeId: 'wild_boar', x: 460, y: 4240 },
-  { typeId: 'wild_boar', x: 260, y: 4060 },
-  { typeId: 'wild_boar', x: 1220, y: 4460 },
-  { typeId: 'wild_boar', x: 1120, y: 4220 },
-  { typeId: 'wild_boar', x: 1320, y: 4020 },
-
-  { typeId: 'bandit_rookie', x: 520, y: 3980 },
-  { typeId: 'bandit_rookie', x: 380, y: 3860 },
-  { typeId: 'bandit_rookie', x: 640, y: 4120 },
-  { typeId: 'bandit_rookie', x: 1020, y: 4080 },
-  { typeId: 'bandit_rookie', x: 1160, y: 3910 },
-  { typeId: 'bandit_rookie', x: 960, y: 3860 },
-
-  { typeId: 'boss_redback', x: 800, y: 3740 },
-
-  // Zone 2 — Sisli Bataklık & Geçit (y: 2400..3600)
-  { typeId: 'swamp_bear', x: 340, y: 3340 },
-  { typeId: 'swamp_bear', x: 540, y: 3120 },
-  { typeId: 'swamp_bear', x: 280, y: 2900 },
-  { typeId: 'swamp_bear', x: 1240, y: 3300 },
-  { typeId: 'swamp_bear', x: 1080, y: 2940 },
-
-  { typeId: 'poacher', x: 800, y: 3340 },
-  { typeId: 'poacher', x: 680, y: 3000 },
-  { typeId: 'poacher', x: 980, y: 3160 },
-  { typeId: 'poacher', x: 1260, y: 2780 },
-  { typeId: 'poacher', x: 460, y: 2740 },
-
-  { typeId: 'boss_ironjaw', x: 800, y: 2550 },
-
-  // Zone 3 — Kayalık Kanyon (y: 1200..2400)
-  { typeId: 'canyon_puma', x: 360, y: 2140 },
-  { typeId: 'canyon_puma', x: 560, y: 1920 },
-  { typeId: 'canyon_puma', x: 300, y: 1680 },
-  { typeId: 'canyon_puma', x: 1220, y: 2120 },
-  { typeId: 'canyon_puma', x: 1120, y: 1720 },
-
-  { typeId: 'shield_bandit', x: 800, y: 2140 },
-  { typeId: 'shield_bandit', x: 640, y: 1800 },
-  { typeId: 'shield_bandit', x: 1020, y: 1940 },
-  { typeId: 'shield_bandit', x: 1260, y: 1560 },
-  { typeId: 'shield_bandit', x: 440, y: 1520 },
-
-  { typeId: 'boss_canyon_juggernaut', x: 800, y: 1350 },
-
-  // Zone 4 — Karlı Kuzey Zirvesi (y: 0..1200)
-  { typeId: 'white_wolf', x: 360, y: 940 },
-  { typeId: 'white_wolf', x: 560, y: 720 },
-  { typeId: 'white_wolf', x: 280, y: 480 },
-  { typeId: 'white_wolf', x: 1240, y: 920 },
-  { typeId: 'white_wolf', x: 1120, y: 520 },
-
-  { typeId: 'northern_raider', x: 800, y: 960 },
-  { typeId: 'northern_raider', x: 640, y: 600 },
-  { typeId: 'northern_raider', x: 1020, y: 740 },
-  { typeId: 'northern_raider', x: 1260, y: 380 },
-  { typeId: 'northern_raider', x: 420, y: 340 },
-
-  { typeId: 'boss_frost_warlord', x: 800, y: 210 },
-];
-
-function createInitialGates(): ZoneGateState[] {
-  return [
-    {
-      zoneToUnlock: 2,
-      gateY: ZONES[2].maxY,
-      requiredBossId: ZONES[1].bossId,
-      cost: { ...ZONES[2].gateCost },
-      isUnlocked: false,
-    },
-    {
-      zoneToUnlock: 3,
-      gateY: ZONES[3].maxY,
-      requiredBossId: ZONES[2].bossId,
-      cost: { ...ZONES[3].gateCost },
-      isUnlocked: false,
-    },
-    {
-      zoneToUnlock: 4,
-      gateY: ZONES[4].maxY,
-      requiredBossId: ZONES[3].bossId,
-      cost: { ...ZONES[4].gateCost },
-      isUnlocked: false,
-    },
-  ];
-}
+const leaderMoveScratch: MovementResolution = { x: 0, y: 0, collided: false };
+const standoffMoveScratch: MovementResolution = { x: 0, y: 0, collided: false };
+const loadPosScratch: Vec2 = { x: 0, y: 0 };
 
 export interface SimulationOptions {
   enemies?: EnemyState[];
-  obstacles?: WorldObstacle[];
+  obstacles?: MapObstacle[];
+  roads?: RoadPolyline[];
+  gates?: ZoneGateState[];
   seed?: number;
 }
 
@@ -251,13 +167,13 @@ export function createEnemyState(
   };
 }
 
-function createInitialEnemies(): EnemyState[] {
+function createInitialEnemies(spawns: readonly EnemySpawnSpec[]): EnemyState[] {
   const enemies: EnemyState[] = [];
 
-  for (let i = 0; i < INITIAL_ENEMY_LAYOUT.length; i++) {
-    const spec = INITIAL_ENEMY_LAYOUT[i];
-    const x = clamp(spec.x, 40, WORLD_WIDTH - 40);
-    const y = clamp(spec.y, 40, WORLD_HEIGHT - 40);
+  for (let i = 0; i < spawns.length; i++) {
+    const spec = spawns[i];
+    const x = clamp(spec.x, WORLD_MIN_X + 40, WORLD_MAX_X - 40);
+    const y = clamp(spec.y, WORLD_MIN_Y + 40, WORLD_MAX_Y - 40);
     const id = ENEMIES[spec.typeId].isBoss
       ? spec.typeId
       : `${spec.typeId}_${i + 1}`;
@@ -271,6 +187,8 @@ export class Simulation {
   public readonly events = new EventBus<CoreEventMap>();
 
   private readonly state: GameState;
+  private readonly worldMap: WorldMap;
+  private readonly fogOfWar = new FogOfWar();
   private readonly input: InputState = { moveX: 0, moveY: 0 };
   private readonly enemyGrid = new SpatialGrid<EnemyState>(SPATIAL_CELL_SIZE);
   private readonly lootGrid = new SpatialGrid<LootDrop>(SPATIAL_CELL_SIZE);
@@ -310,8 +228,28 @@ export class Simulation {
     const campCenterY = CAMP_CENTER_Y;
     this.rngState = (options?.seed ?? DEFAULT_RNG_SEED) >>> 0;
 
+    const layout = createWorldMapLayout();
+    const obstacles = options?.obstacles ?? layout.obstacles;
+    const roads = options?.roads ?? layout.roads;
+    const gates = options?.gates ?? layout.gates;
+    const enemies = options?.enemies ?? createInitialEnemies(layout.enemySpawns);
+
+    this.worldMap = new WorldMap(obstacles, roads, {
+      minX: WORLD_MIN_X,
+      maxX: WORLD_MAX_X,
+      minY: WORLD_MIN_Y,
+      maxY: WORLD_MAX_Y,
+    });
+
+    this.fogOfWar.revealInitialArea();
+    this.fogOfWar.updateForPosition(campCenterX, campCenterY);
+
     this.state = {
       time: 0,
+      worldMinX: WORLD_MIN_X,
+      worldMaxX: WORLD_MAX_X,
+      worldMinY: WORLD_MIN_Y,
+      worldMaxY: WORLD_MAX_Y,
       worldWidth: WORLD_WIDTH,
       worldHeight: WORLD_HEIGHT,
       campCenter: {
@@ -320,11 +258,14 @@ export class Simulation {
       },
       campRadius: CAMP_RADIUS,
       isInCamp: true,
-      currentZone: getZoneIdForY(campCenterY),
+      leaderOnRoad: this.worldMap.isPointOnRoad(campCenterX, campCenterY),
+      currentZone: this.worldMap.getZoneAt(campCenterX, campCenterY),
       unlockedZones: [1],
       defeatedBosses: [],
-      gates: createInitialGates(),
-      obstacles: options?.obstacles ?? createInitialObstacles(),
+      gates,
+      obstacles,
+      roads,
+      worldMap: this.worldMap,
       leaderMaxCompanionSlots: LEADER_MAX_COMPANION_SLOTS,
       leader: {
         id: LEADER_UNIT_ID,
@@ -358,7 +299,7 @@ export class Simulation {
         [LEADER_UNIT_ID]: [],
       },
       formationAngle: 0,
-      enemies: options?.enemies ?? createInitialEnemies(),
+      enemies,
       lootDrops: [],
       cargo: {
         items: { leather: 0, iron: 0, gold: 0 },
@@ -374,6 +315,8 @@ export class Simulation {
       leaderAttackerTimer: 0,
       unlockedWeapons: [...INITIAL_UNLOCKED_WEAPONS],
       unitLoadouts: createInitialUnitLoadouts(),
+      waypoint: null,
+      fogVersion: this.fogOfWar.getVersion(),
     };
 
     this.state.isInCamp = this.isLeaderInCamp();
@@ -400,7 +343,7 @@ export class Simulation {
       return;
     }
 
-    const { leader, worldWidth, worldHeight, enemies } = this.state;
+    const { leader, enemies } = this.state;
     this.state.time += dt;
 
     // 0. If leader is defeated, hold at death site while enemies disengage until respawn timer completes.
@@ -410,7 +353,8 @@ export class Simulation {
       leader.respawnTimer = Math.max(0, leader.respawnTimer - dt);
       if (leader.respawnTimer <= 1e-9) {
         respawnLeaderAtCamp(this.state, this.events);
-        this.state.currentZone = getZoneIdForY(leader.y);
+        this.state.currentZone = this.worldMap.getZoneAt(leader.x, leader.y);
+        this.state.leaderOnRoad = this.worldMap.isPointOnRoad(leader.x, leader.y);
         if (!this.wasInCamp) {
           this.wasInCamp = true;
           this.events.emit('campEntered', { time: this.state.time });
@@ -435,37 +379,44 @@ export class Simulation {
       return;
     }
 
-    // 1. Move leader (clamped by world bounds and locked zone gates)
-    const vx = this.input.moveX * leader.speed;
-    const vy = this.input.moveY * leader.speed;
-
-    let minAllowedY = 0;
-    const { gates } = this.state;
-    for (let i = 0; i < gates.length; i++) {
-      const gate = gates[i];
-      if (!gate.isUnlocked) {
-        const barrierY = gate.gateY + GATE_BARRIER_PADDING;
-        if (barrierY > minAllowedY) {
-          minAllowedY = barrierY;
-        }
-      }
-    }
+    // 1. Move leader (road speed bonus + sliding collision against obstacles, lakes, and locked gates)
+    const wasOnRoad = this.worldMap.isPointOnRoad(leader.x, leader.y);
+    const effectiveSpeed = wasOnRoad
+      ? leader.speed * (1 + ROAD_SPEED_BONUS)
+      : leader.speed;
+    const vx = this.input.moveX * effectiveSpeed;
+    const vy = this.input.moveY * effectiveSpeed;
 
     const prevLeaderX = leader.x;
     const prevLeaderY = leader.y;
     leader.vx = vx;
     leader.vy = vy;
-    leader.x = clamp(leader.x + vx * dt, 0, worldWidth);
-    leader.y = clamp(leader.y + vy * dt, minAllowedY, worldHeight);
-    resolveCircleAgainstObstacles(
-      leader,
+    this.worldMap.resolveMovement(
+      leader.x + vx * dt,
+      leader.y + vy * dt,
       UNIT_BODY_RADIUS,
-      this.state.obstacles,
-      worldWidth,
-      worldHeight,
-      minAllowedY
+      false,
+      this.state.gates,
+      leaderMoveScratch
     );
-    this.state.currentZone = getZoneIdForY(leader.y);
+    leader.x = leaderMoveScratch.x;
+    leader.y = leaderMoveScratch.y;
+    this.state.leaderOnRoad = this.worldMap.isPointOnRoad(leader.x, leader.y);
+    this.state.currentZone = this.worldMap.getZoneAt(leader.x, leader.y);
+
+    if (this.fogOfWar.updateForPosition(leader.x, leader.y)) {
+      this.state.fogVersion = this.fogOfWar.getVersion();
+      this.events.emit('fog:updated', { version: this.state.fogVersion });
+    }
+
+    if (this.state.waypoint !== null) {
+      const wpDx = leader.x - this.state.waypoint.x;
+      const wpDy = leader.y - this.state.waypoint.y;
+      if (wpDx * wpDx + wpDy * wpDy <= WAYPOINT_CLEAR_DISTANCE * WAYPOINT_CLEAR_DISTANCE) {
+        this.state.waypoint = null;
+        this.events.emit('waypoint:changed', { waypoint: null });
+      }
+    }
 
     if (vx * vx + vy * vy > VELOCITY_EPSILON_SQ) {
       leader.facingAngle = Math.atan2(vy, vx);
@@ -499,13 +450,13 @@ export class Simulation {
     );
     if (leaderDefeated) {
       // Leader stays at death spot until LEADER_RESPAWN_DELAY completes.
-      this.state.currentZone = getZoneIdForY(leader.y);
+      this.state.currentZone = this.worldMap.getZoneAt(leader.x, leader.y);
       return;
     }
 
-    // 3.5. Resolve combat standoff for moving human units (never pushes enemies)
+    // 3.5. Resolve combat standoff for moving human units (never pushes enemies deeply)
     if (!this.state.isInCamp) {
-      this.resolveCombatStandoff(minAllowedY, prevLeaderX, prevLeaderY, dt);
+      this.resolveCombatStandoff(prevLeaderX, prevLeaderY, dt);
     }
 
     // 4. Rebuild enemy spatial grid with alive enemies
@@ -579,7 +530,55 @@ export class Simulation {
   }
 
   public unlockZoneGate(zoneToUnlock: ZoneId): boolean {
-    return executeUnlockZoneGate(this.state, zoneToUnlock, this.events);
+    const unlocked = executeUnlockZoneGate(
+      this.state,
+      zoneToUnlock,
+      this.events
+    );
+    if (unlocked) {
+      for (let i = 0; i < this.state.gates.length; i++) {
+        const gate = this.state.gates[i];
+        if (gate.zoneToUnlock === zoneToUnlock) {
+          if (
+            this.fogOfWar.revealCircle(
+              gate.x,
+              gate.y,
+              FOG_GATE_UNLOCK_REVEAL_RADIUS
+            )
+          ) {
+            this.state.fogVersion = this.fogOfWar.getVersion();
+            this.events.emit('fog:updated', { version: this.state.fogVersion });
+          }
+          break;
+        }
+      }
+    }
+    return unlocked;
+  }
+
+  public setWaypoint(pos: Vec2 | null): void {
+    if (pos === null) {
+      if (this.state.waypoint !== null) {
+        this.state.waypoint = null;
+        this.events.emit('waypoint:changed', { waypoint: null });
+      }
+      return;
+    }
+    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
+      return;
+    }
+    const clamped: Vec2 = {
+      x: clamp(pos.x, WORLD_MIN_X, WORLD_MAX_X),
+      y: clamp(pos.y, WORLD_MIN_Y, WORLD_MAX_Y),
+    };
+    this.state.waypoint = clamped;
+    this.events.emit('waypoint:changed', {
+      waypoint: { x: clamped.x, y: clamped.y },
+    });
+  }
+
+  public getFogOfWar(): FogOfWar {
+    return this.fogOfWar;
   }
 
   public unlockWeapon(weaponId: WeaponId): boolean {
@@ -654,6 +653,7 @@ export class Simulation {
       defeatedBosses: [...this.state.defeatedBosses],
       unlockedWeapons: [...this.state.unlockedWeapons],
       unitLoadouts,
+      fogOfWarBase64: this.fogOfWar.serialize(),
     };
   }
 
@@ -870,6 +870,22 @@ export class Simulation {
     }
 
     this.state.unitLoadouts = sanitizedLoadouts;
+    // Always restore leader safely at Ana Kamp (0, 0) when loading any save.
+    this.state.leader.x = this.state.campCenter.x;
+    this.state.leader.y = this.state.campCenter.y;
+    if (
+      typeof data.fogOfWarBase64 === 'string' &&
+      data.fogOfWarBase64.length > 0
+    ) {
+      this.fogOfWar.deserialize(data.fogOfWarBase64);
+    } else {
+      this.fogOfWar.resetToInitial();
+    }
+    this.state.fogVersion = this.fogOfWar.getVersion();
+    this.state.waypoint = null;
+    this.events.emit('fog:updated', { version: this.state.fogVersion });
+    this.state.leader.vx = 0;
+    this.state.leader.vy = 0;
     this.state.leader.respawnTimer = 0;
     this.state.leader.hpRegenAccumulator = 0;
     this.state.leaderAttackerId = null;
@@ -878,19 +894,55 @@ export class Simulation {
     this.state.leader.leftHand.hitCounter = 0;
     this.state.leader.rightHand.cooldownRemaining = 0;
     this.state.leader.rightHand.hitCounter = 0;
+    this.state.isInCamp = true;
+    this.wasInCamp = true;
+    this.state.leaderOnRoad = this.worldMap.isPointOnRoad(
+      this.state.campCenter.x,
+      this.state.campCenter.y
+    );
+    this.state.currentZone = this.worldMap.getZoneAt(
+      this.state.campCenter.x,
+      this.state.campCenter.y
+    );
 
     syncSquadMembers(this.state);
+    for (let i = 0; i < this.state.squadMembers.length; i++) {
+      const member = this.state.squadMembers[i];
+      if (member.roleId !== 'leader') {
+        computeFormationTarget(
+          this.state.campCenter.x,
+          this.state.campCenter.y,
+          this.state.formationAngle,
+          SQUAD_MEMBERS[member.roleId].formationSlot,
+          this.state.worldMinX,
+          this.state.worldMaxX,
+          this.state.worldMinY,
+          this.state.worldMaxY,
+          loadPosScratch
+        );
+        member.x = loadPosScratch.x;
+        member.y = loadPosScratch.y;
+      }
+      member.vx = 0;
+      member.vy = 0;
+    }
     applyUpgradesToState(this.state);
     syncActiveCompanions(this.state);
+    for (let i = 0; i < this.state.companions.length; i++) {
+      const companion = this.state.companions[i];
+      companion.x = this.state.campCenter.x;
+      companion.y = this.state.campCenter.y;
+      companion.aiState = 'FOLLOW';
+      companion.targetEnemyId = null;
+    }
   }
 
   private resolveCombatStandoff(
-    minAllowedY: number,
     prevLeaderX: number,
     prevLeaderY: number,
     dt: number
   ): void {
-    const { leader, squadMembers, enemies, worldWidth, worldHeight } = this.state;
+    const { leader, squadMembers, enemies, gates } = this.state;
 
     const clampMoverAgainstEnemies = (
       unit: {
@@ -958,48 +1010,29 @@ export class Simulation {
             : ENEMY_COMBAT_YIELD_SPEED;
           const enemyNudge = Math.min(overlap * 0.2, yieldSpeed * dt);
           if (enemyNudge > 0) {
-            let enemyMinY = enemy.radius;
-            const { gates } = this.state;
-            for (let g = 0; g < gates.length; g++) {
-              const gate = gates[g];
-              if (!gate.isUnlocked && enemy.y >= gate.gateY) {
-                const barrierY = gate.gateY + GATE_BARRIER_PADDING;
-                if (barrierY > enemyMinY) {
-                  enemyMinY = barrierY;
-                }
-              }
-            }
-            enemy.x = clamp(
+            this.worldMap.resolveMovement(
               enemy.x - nx * enemyNudge,
-              enemy.radius,
-              worldWidth - enemy.radius
-            );
-            enemy.y = clamp(
               enemy.y - ny * enemyNudge,
-              enemyMinY,
-              worldHeight - enemy.radius
-            );
-            resolveCircleAgainstObstacles(
-              enemy,
               enemy.radius,
-              this.state.obstacles,
-              worldWidth,
-              worldHeight,
-              enemyMinY
+              false,
+              gates,
+              standoffMoveScratch
             );
+            enemy.x = standoffMoveScratch.x;
+            enemy.y = standoffMoveScratch.y;
           }
         }
 
-        unit.x = clamp(enemy.x + nx * minDist, 0, worldWidth);
-        unit.y = clamp(enemy.y + ny * minDist, minAllowedY, worldHeight);
-        resolveCircleAgainstObstacles(
-          unit,
+        this.worldMap.resolveMovement(
+          enemy.x + nx * minDist,
+          enemy.y + ny * minDist,
           UNIT_BODY_RADIUS,
-          this.state.obstacles,
-          worldWidth,
-          worldHeight,
-          minAllowedY
+          false,
+          gates,
+          standoffMoveScratch
         );
+        unit.x = standoffMoveScratch.x;
+        unit.y = standoffMoveScratch.y;
       }
     };
 
@@ -1013,7 +1046,8 @@ export class Simulation {
         false
       );
     }
-    this.state.currentZone = getZoneIdForY(leader.y);
+    this.state.currentZone = this.worldMap.getZoneAt(leader.x, leader.y);
+    this.state.leaderOnRoad = this.worldMap.isPointOnRoad(leader.x, leader.y);
   }
 
   public isLeaderInCamp(): boolean {

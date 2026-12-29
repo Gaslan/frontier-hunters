@@ -41,7 +41,7 @@ import {
   StationIcon,
 } from './GameIcons';
 import { CampUpgradeModal } from './modals/CampUpgradeModal';
-import { Minimap } from './Minimap';
+import { MinimapWidget } from './MinimapWidget';
 
 interface HudOverlayProps {
   simulation: Simulation;
@@ -49,6 +49,7 @@ interface HudOverlayProps {
   onToggleMute: () => void;
   effectsQuality: EffectsQuality;
   onToggleEffectsQuality: () => void;
+  onPausedChange?: (paused: boolean) => void;
   onResetProgress?: () => void;
 }
 
@@ -102,17 +103,19 @@ function readSnapshot(simulation: Simulation): HudSnapshot {
   }
 
   let nearbyLockedGate: ZoneGateState | null = null;
+  let nearestGateDist = GATE_INTERACT_DISTANCE;
   for (let i = 0; i < state.gates.length; i++) {
     const gate = state.gates[i];
-    if (
-      !gate.isUnlocked &&
-      Math.abs(state.leader.y - gate.gateY) < GATE_INTERACT_DISTANCE
-    ) {
+    if (gate.isUnlocked) {
+      continue;
+    }
+    const dist = Math.hypot(state.leader.x - gate.x, state.leader.y - gate.y);
+    if (dist < nearestGateDist) {
+      nearestGateDist = dist;
       nearbyLockedGate = {
         ...gate,
         cost: { ...gate.cost },
       };
-      break;
     }
   }
 
@@ -157,9 +160,9 @@ function areGatesEqual(
   if (a === b) return true;
   if (!a || !b) return false;
   return (
+    a.id === b.id &&
     a.zoneToUnlock === b.zoneToUnlock &&
-    a.isUnlocked === b.isUnlocked &&
-    a.gateY === b.gateY
+    a.isUnlocked === b.isUnlocked
   );
 }
 
@@ -294,6 +297,7 @@ export function HudOverlay({
   onToggleMute,
   effectsQuality,
   onToggleEffectsQuality,
+  onPausedChange,
   onResetProgress,
 }: HudOverlayProps) {
   const [hud, setHud] = useState<HudSnapshot>(() => readSnapshot(simulation));
@@ -507,14 +511,16 @@ export function HudOverlay({
 
           <div className="flex shrink-0 items-center gap-1">
             <span
-              title={`Bölge ${hud.currentZone}: ${ZONES[hud.currentZone].name}`}
+              title={`${ZONES[hud.currentZone].direction} — ${ZONES[hud.currentZone].name}`}
               className={
                 hud.inCamp
                   ? 'game-text-shadow rounded-full border border-[#e3b26f]/70 bg-gradient-to-b from-[#966126] to-[#5e3912] px-2 py-1 text-[10px] font-extrabold leading-none text-[#fef3c7] shadow-md'
                   : 'game-text-shadow rounded-full border border-[#d84b49]/70 bg-gradient-to-b from-[#8c2726] to-[#571716] px-2 py-1 text-[10px] font-extrabold leading-none text-[#fee2e2] shadow-md'
               }
             >
-              {hud.inCamp ? `B${hud.currentZone} · Kamp` : `B${hud.currentZone}`}
+              {hud.inCamp
+                ? 'Ana Kamp'
+                : `${ZONES[hud.currentZone].direction} — ${ZONES[hud.currentZone].name}`}
             </span>
 
             {hud.leaderMaxCompanionSlots >= 2 && (
@@ -638,7 +644,10 @@ export function HudOverlay({
             )}
           </div>
 
-          <Minimap simulation={simulation} />
+          <MinimapWidget
+            simulation={simulation}
+            onPausedChange={onPausedChange}
+          />
         </div>
       </div>
 
@@ -725,7 +734,7 @@ export function HudOverlay({
                   <SkullIcon className="h-5 w-5 shrink-0" />
                 )}
                 <span className="game-text-shadow text-xs font-black tracking-wide text-[#f6ead0]">
-                  Bölge {gate.zoneToUnlock} · {ZONES[gate.zoneToUnlock].name}
+                  {gate.name} · {ZONES[gate.zoneToUnlock].direction}
                 </span>
               </div>
 

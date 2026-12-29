@@ -202,7 +202,7 @@ describe('Phase 5 — Growing Squad (SquadSystem), Dynamic Formation, Multi-Unit
   });
 
   it('supports multiple companions owned by different units and each follows its own ownerId', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
 
     state.bank.gold = SQUAD_MEMBERS.archer.unlockCostGold;

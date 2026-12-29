@@ -1,6 +1,7 @@
 import {
   COMPANIONS,
   COMPANION_ATTACK_RANGE,
+  COMPANION_BODY_RADIUS,
   COMPANION_CAMP_HEAL_PER_SEC,
   COMPANION_FOLLOW_LERP_SPEED,
   COMPANION_FOLLOW_OFFSET_BACK,
@@ -13,7 +14,6 @@ import {
 } from './BalanceConfig';
 import { clearEnemyStatus, provokeEnemy } from './EnemyAI';
 import type { EventBus } from './EventBus';
-import { resolveCircleAgainstObstacles } from './ObstacleSystem';
 import type { SpatialGrid } from './SpatialGrid';
 import type {
   CompanionConfig,
@@ -23,13 +23,15 @@ import type {
   EnemyState,
   GameState,
   HumanUnitState,
+  MovementResolution,
 } from './types';
 
 const TIMER_EPSILON = 1e-9;
 const MOVE_EPSILON_SQ = 1e-4;
 
-// Module-level reusable buffer to avoid allocations in the hot update loop.
+// Module-level reusable buffers to avoid allocations in the hot update loop.
 const companionQueryBuffer: EnemyState[] = [];
+const companionMoveScratch: MovementResolution = { x: 0, y: 0, collided: false };
 
 function clamp(value: number, min: number, max: number): number {
   if (value < min) return min;
@@ -190,8 +192,10 @@ function moveToward(
   targetX: number,
   targetY: number,
   maxStep: number,
-  worldWidth: number,
-  worldHeight: number
+  worldMinX: number,
+  worldMaxX: number,
+  worldMinY: number,
+  worldMaxY: number
 ): number {
   const dx = targetX - companion.x;
   const dy = targetY - companion.y;
@@ -205,14 +209,14 @@ function moveToward(
   companion.facingAngle = Math.atan2(dy, dx);
 
   if (dist <= maxStep) {
-    companion.x = clamp(targetX, 0, worldWidth);
-    companion.y = clamp(targetY, 0, worldHeight);
+    companion.x = clamp(targetX, worldMinX, worldMaxX);
+    companion.y = clamp(targetY, worldMinY, worldMaxY);
     return 0;
   }
 
   const invDist = 1 / dist;
-  companion.x = clamp(companion.x + dx * invDist * maxStep, 0, worldWidth);
-  companion.y = clamp(companion.y + dy * invDist * maxStep, 0, worldHeight);
+  companion.x = clamp(companion.x + dx * invDist * maxStep, worldMinX, worldMaxX);
+  companion.y = clamp(companion.y + dy * invDist * maxStep, worldMinY, worldMaxY);
   return dist - maxStep;
 }
 
@@ -238,8 +242,10 @@ export function resolveCompanionOwner(
 
 export function computeCompanionFollowAnchor(
   owner: Readonly<HumanUnitState>,
-  worldWidth: number,
-  worldHeight: number,
+  worldMinX: number,
+  worldMaxX: number,
+  worldMinY: number,
+  worldMaxY: number,
   slotIndex = 0
 ): { x: number; y: number } {
   const sideSign = slotIndex % 2 === 0 ? 1 : -1;
@@ -248,13 +254,13 @@ export function computeCompanionFollowAnchor(
   const sin = Math.sin(owner.facingAngle);
   const x = clamp(
     owner.x - cos * COMPANION_FOLLOW_OFFSET_BACK - sin * sideOffset,
-    0,
-    worldWidth
+    worldMinX,
+    worldMaxX
   );
   const y = clamp(
     owner.y - sin * COMPANION_FOLLOW_OFFSET_BACK + cos * sideOffset,
-    0,
-    worldHeight
+    worldMinY,
+    worldMaxY
   );
   return { x, y };
 }
@@ -263,8 +269,10 @@ export function createCompanionState(
   typeId: CompanionId,
   ownerX: number,
   ownerY: number,
-  worldWidth: number,
-  worldHeight: number,
+  worldMinX: number,
+  worldMaxX: number,
+  worldMinY: number,
+  worldMaxY: number,
   ownerId: string = LEADER_UNIT_ID,
   slotIndex = 0
 ): CompanionState {
@@ -274,8 +282,8 @@ export function createCompanionState(
     id: `companion_${ownerId}_${slotIndex}_${typeId}`,
     typeId,
     ownerId,
-    x: clamp(ownerX - COMPANION_FOLLOW_OFFSET_BACK, 0, worldWidth),
-    y: clamp(ownerY + COMPANION_FOLLOW_OFFSET_SIDE * sideSign, 0, worldHeight),
+    x: clamp(ownerX - COMPANION_FOLLOW_OFFSET_BACK, worldMinX, worldMaxX),
+    y: clamp(ownerY + COMPANION_FOLLOW_OFFSET_SIDE * sideSign, worldMinY, worldMaxY),
     hp: cfg.maxHp,
     maxHp: cfg.maxHp,
     aiState: 'FOLLOW',
@@ -293,7 +301,16 @@ export function updateCompanions(
   eventBus: EventBus<CoreEventMap>,
   onEnemyDefeated: (enemy: EnemyState) => void
 ): void {
-  const { companions, enemies, worldWidth, worldHeight } = state;
+  const {
+    companions,
+    enemies,
+    worldMinX,
+    worldMaxX,
+    worldMinY,
+    worldMaxY,
+    worldMap,
+    gates,
+  } = state;
   if (companions.length === 0) {
     return;
   }
@@ -324,8 +341,10 @@ export function updateCompanions(
     const owner = resolveCompanionOwner(state, companion.ownerId);
     const followAnchor = computeCompanionFollowAnchor(
       owner,
-      worldWidth,
-      worldHeight,
+      worldMinX,
+      worldMaxX,
+      worldMinY,
+      worldMaxY,
       slotIndex
     );
 
@@ -383,25 +402,18 @@ export function updateCompanions(
       if (companion.aiState === 'FOLLOW') {
         const prevX = companion.x;
         const prevY = companion.y;
-        companion.x = clamp(
-          companion.x + (followAnchor.x - companion.x) * followAlpha,
-          0,
-          worldWidth
+        const nextX = companion.x + (followAnchor.x - companion.x) * followAlpha;
+        const nextY = companion.y + (followAnchor.y - companion.y) * followAlpha;
+        worldMap.resolveMovement(
+          nextX,
+          nextY,
+          COMPANION_BODY_RADIUS,
+          cfg.isAirUnit,
+          gates,
+          companionMoveScratch
         );
-        companion.y = clamp(
-          companion.y + (followAnchor.y - companion.y) * followAlpha,
-          0,
-          worldHeight
-        );
-        if (!cfg.isAirUnit) {
-          resolveCircleAgainstObstacles(
-            companion,
-            12,
-            state.obstacles,
-            worldWidth,
-            worldHeight
-          );
-        }
+        companion.x = companionMoveScratch.x;
+        companion.y = companionMoveScratch.y;
         const mx = companion.x - prevX;
         const my = companion.y - prevY;
         if (mx * mx + my * my > MOVE_EPSILON_SQ) {
@@ -453,18 +465,21 @@ export function updateCompanions(
             target.x,
             target.y,
             cfg.speed * COMPANION_LEAP_SPEED_MULTIPLIER * dt,
-            worldWidth,
-            worldHeight
+            worldMinX,
+            worldMaxX,
+            worldMinY,
+            worldMaxY
           );
-          if (!cfg.isAirUnit) {
-            resolveCircleAgainstObstacles(
-              companion,
-              12,
-              state.obstacles,
-              worldWidth,
-              worldHeight
-            );
-          }
+          worldMap.resolveMovement(
+            companion.x,
+            companion.y,
+            COMPANION_BODY_RADIUS,
+            cfg.isAirUnit,
+            gates,
+            companionMoveScratch
+          );
+          companion.x = companionMoveScratch.x;
+          companion.y = companionMoveScratch.y;
           const postDx = target.x - companion.x;
           const postDy = target.y - companion.y;
           if (postDx * postDx + postDy * postDy <= attackRangeSq) {
@@ -596,18 +611,21 @@ export function updateCompanions(
         followAnchor.x,
         followAnchor.y,
         cfg.speed * COMPANION_LEAP_SPEED_MULTIPLIER * dt,
-        worldWidth,
-        worldHeight
+        worldMinX,
+        worldMaxX,
+        worldMinY,
+        worldMaxY
       );
-      if (!cfg.isAirUnit) {
-        resolveCircleAgainstObstacles(
-          companion,
-          12,
-          state.obstacles,
-          worldWidth,
-          worldHeight
-        );
-      }
+      worldMap.resolveMovement(
+        companion.x,
+        companion.y,
+        COMPANION_BODY_RADIUS,
+        cfg.isAirUnit,
+        gates,
+        companionMoveScratch
+      );
+      companion.x = companionMoveScratch.x;
+      companion.y = companionMoveScratch.y;
       const rdx = followAnchor.x - companion.x;
       const rdy = followAnchor.y - companion.y;
       if (rdx * rdx + rdy * rdy <= returnArriveSq) {

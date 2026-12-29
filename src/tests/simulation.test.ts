@@ -2,14 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   FIXED_DT,
   LEADER_BASE_SPEED,
-  WORLD_HEIGHT,
-  WORLD_WIDTH,
+  UNIT_BODY_RADIUS,
+  WORLD_MAX_X,
+  WORLD_MAX_Y,
+  WORLD_MIN_X,
+  WORLD_MIN_Y,
 } from '../core/BalanceConfig';
 import { Simulation } from '../core/Simulation';
 
 describe('Simulation (Faz 0)', () => {
   it('moves leader by LEADER_BASE_SPEED along +X after 60 fixed steps (1s)', () => {
-    const sim = new Simulation();
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const initial = sim.getState();
     const startX = initial.leader.x;
     const startY = initial.leader.y;
@@ -27,45 +30,42 @@ describe('Simulation (Faz 0)', () => {
   });
 
   it('clamps leader within all four world boundaries', () => {
-    const sim = new Simulation({ enemies: [] });
-    // Unlock all gates in this test to verify outer world wall clamping
-    for (const gate of sim.getState().gates) {
-      gate.isUnlocked = true;
-    }
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
+    const halfSpan = WORLD_MAX_X;
 
     // Right boundary
-    const maxHorizSteps = Math.ceil((WORLD_WIDTH / LEADER_BASE_SPEED) / FIXED_DT) + 120;
+    const maxHorizSteps = Math.ceil((halfSpan * 2 / LEADER_BASE_SPEED) / FIXED_DT) + 120;
     sim.setInput({ moveX: 1, moveY: 0 });
     for (let i = 0; i < maxHorizSteps; i++) {
       sim.step(FIXED_DT);
     }
-    expect(sim.getState().leader.x).toBe(WORLD_WIDTH);
+    expect(sim.getState().leader.x).toBe(WORLD_MAX_X - UNIT_BODY_RADIUS);
 
     // Bottom boundary
-    const maxVertSteps = Math.ceil((WORLD_HEIGHT / LEADER_BASE_SPEED) / FIXED_DT) + 120;
+    const maxVertSteps = Math.ceil(((WORLD_MAX_Y - WORLD_MIN_Y) / LEADER_BASE_SPEED) / FIXED_DT) + 120;
     sim.setInput({ moveX: 0, moveY: 1 });
     for (let i = 0; i < maxVertSteps; i++) {
       sim.step(FIXED_DT);
     }
-    expect(sim.getState().leader.y).toBe(WORLD_HEIGHT);
+    expect(sim.getState().leader.y).toBe(WORLD_MAX_Y - UNIT_BODY_RADIUS);
 
     // Left boundary
     sim.setInput({ moveX: -1, moveY: 0 });
     for (let i = 0; i < maxHorizSteps; i++) {
       sim.step(FIXED_DT);
     }
-    expect(sim.getState().leader.x).toBe(0);
+    expect(sim.getState().leader.x).toBe(WORLD_MIN_X + UNIT_BODY_RADIUS);
 
     // Top boundary
     sim.setInput({ moveX: 0, moveY: -1 });
     for (let i = 0; i < maxVertSteps; i++) {
       sim.step(FIXED_DT);
     }
-    expect(sim.getState().leader.y).toBe(0);
+    expect(sim.getState().leader.y).toBe(WORLD_MIN_Y + UNIT_BODY_RADIUS);
   });
 
   it('normalizes diagonal input with magnitude > 1 so distance never exceeds LEADER_BASE_SPEED', () => {
-    const sim = new Simulation();
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const startX = sim.getState().leader.x;
     const startY = sim.getState().leader.y;
 

@@ -9,19 +9,40 @@ import type {
   SquadMemberId,
   UpgradeConfig,
   UpgradeId,
+  Vec2,
   WeaponConfig,
   WeaponId,
   ZoneConfig,
   ZoneId,
 } from './types';
 
-export const WORLD_WIDTH = 1600;
-export const WORLD_HEIGHT = 4800;
-export const CAMP_CENTER_X = 800;
-export const CAMP_CENTER_Y = 4450;
-export const CAMP_RADIUS = 180;
+export const WORLD_MIN_X = -3200;
+export const WORLD_MAX_X = 3200;
+export const WORLD_MIN_Y = -3200;
+export const WORLD_MAX_Y = 3200;
+export const WORLD_WIDTH = WORLD_MAX_X - WORLD_MIN_X;
+export const WORLD_HEIGHT = WORLD_MAX_Y - WORLD_MIN_Y;
+export const CHUNK_SIZE = 800;
+export const CAMP_CENTER_X = 0;
+export const CAMP_CENTER_Y = 0;
+export const CAMP_CENTER: Readonly<Vec2> = { x: CAMP_CENTER_X, y: CAMP_CENTER_Y };
+export const CAMP_RADIUS = 220;
+export const FOG_GRID_SIZE = 64;
+export const FOG_REVEAL_RADIUS = 450;
+export const FOG_INITIAL_CAMP_REVEAL_RADIUS = 550;
+export const FOG_ROAD_ENTRANCE_REVEAL_RADIUS = 260;
+export const FOG_GATE_UNLOCK_REVEAL_RADIUS = 480;
+export const WAYPOINT_CLEAR_DISTANCE = 130;
+export const ROAD_SPEED_BONUS = 0.10;
 export const GATE_BARRIER_PADDING = 20;
-export const GATE_INTERACT_DISTANCE = 160;
+export const GATE_INTERACT_DISTANCE = 200;
+export const GATE_PASS_WIDTH = 220;
+export const GATE_THICKNESS = 48;
+export const GATE_RING_DISTANCE = 500;
+export const SQUAD_RECOVERY_DISTANCE = 360;
+export const COMPANION_BODY_RADIUS = 12;
+export const WORLD_MAP_SEED = 42;
+export const STATIC_GRID_CELL_SIZE = 200;
 export const LEADER_ZONE3_COMPANION_SLOTS = 2;
 export const BOSS_SLAM_VFX_DURATION = 0.35;
 export const MAX_LOOT_STACKS_PER_RESOURCE = 5;
@@ -260,43 +281,43 @@ export const ZONE_IDS: readonly ZoneId[] = [1, 2, 3, 4];
 export const ZONES: Readonly<Record<ZoneId, ZoneConfig>> = {
   1: {
     id: 1,
+    direction: 'Kuzey',
     name: 'Sınır Ormanı',
-    minY: 3600,
-    maxY: 4800,
     groundColor: 0x3b3f30,
     accentColor: 0x2f4328,
     bossId: 'boss_redback',
     gateCost: { leather: 0, iron: 0, gold: 0 },
+    patrolAnchor: { x: 0, y: -1100 },
   },
   2: {
     id: 2,
-    name: 'Sisli Bataklık & Geçit',
-    minY: 2400,
-    maxY: 3600,
-    groundColor: 0x323b37,
-    accentColor: 0x263438,
+    direction: 'Doğu',
+    name: 'Eski Taş Ocağı',
+    groundColor: 0x47433b,
+    accentColor: 0x615b50,
     bossId: 'boss_ironjaw',
     gateCost: { leather: 155, iron: 145, gold: 250 },
+    patrolAnchor: { x: 1200, y: 0 },
   },
   3: {
     id: 3,
-    name: 'Kayalık Kanyon',
-    minY: 1200,
-    maxY: 2400,
-    groundColor: 0x4d3a30,
-    accentColor: 0x6b4735,
+    direction: 'Batı',
+    name: 'Göl Kıyısı & Bataklık',
+    groundColor: 0x323b37,
+    accentColor: 0x263438,
     bossId: 'boss_canyon_juggernaut',
     gateCost: { leather: 560, iron: 650, gold: 1000 },
+    patrolAnchor: { x: -1200, y: 0 },
   },
   4: {
     id: 4,
-    name: 'Karlı Kuzey Zirvesi',
-    minY: 0,
-    maxY: 1200,
-    groundColor: 0x7c868e,
-    accentColor: 0xa8b5bf,
+    direction: 'Güney',
+    name: 'Kızıl Kanyon & Karlı Zirve',
+    groundColor: 0x564137,
+    accentColor: 0x9aa8b3,
     bossId: 'boss_frost_warlord',
     gateCost: { leather: 1700, iron: 1750, gold: 2800 },
+    patrolAnchor: { x: 0, y: 1250 },
   },
 };
 
@@ -323,7 +344,7 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     aggroRange: 105,
     leashRange: 380,
     respawnDelay: 6,
-    drops: { leather: 2, iron: 0, gold: 1 },
+    drops: { leather: 3, iron: 0, gold: 2 },
   },
   bandit_rookie: {
     id: 'bandit_rookie',
@@ -339,7 +360,7 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     aggroRange: 110,
     leashRange: 420,
     respawnDelay: 7,
-    drops: { leather: 0, iron: 2, gold: 2 },
+    drops: { leather: 0, iron: 3, gold: 2 },
   },
   boss_redback: {
     id: 'boss_redback',
@@ -377,7 +398,7 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     aggroRange: 105,
     leashRange: 400,
     respawnDelay: 7,
-    drops: { leather: 7, iron: 0, gold: 3 },
+    drops: { leather: 10, iron: 0, gold: 4 },
   },
   poacher: {
     id: 'poacher',
@@ -393,7 +414,7 @@ export const ENEMIES: Readonly<Record<EnemyTypeId, EnemyConfig>> = {
     aggroRange: 115,
     leashRange: 440,
     respawnDelay: 8,
-    drops: { leather: 0, iron: 7, gold: 6 },
+    drops: { leather: 0, iron: 8, gold: 7 },
   },
   boss_ironjaw: {
     id: 'boss_ironjaw',
@@ -758,13 +779,33 @@ export const COMPANION_THREAT_MEMORY_DURATION = 4.0;
 export const COMPANION_VFX_DURATION = 0.25;
 
 export const BALANCE = {
+  WORLD_MIN_X,
+  WORLD_MAX_X,
+  WORLD_MIN_Y,
+  WORLD_MAX_Y,
   WORLD_WIDTH,
   WORLD_HEIGHT,
+  CHUNK_SIZE,
   CAMP_CENTER_X,
   CAMP_CENTER_Y,
+  CAMP_CENTER,
   CAMP_RADIUS,
+  FOG_GRID_SIZE,
+  FOG_REVEAL_RADIUS,
+  FOG_INITIAL_CAMP_REVEAL_RADIUS,
+  FOG_ROAD_ENTRANCE_REVEAL_RADIUS,
+  FOG_GATE_UNLOCK_REVEAL_RADIUS,
+  WAYPOINT_CLEAR_DISTANCE,
+  ROAD_SPEED_BONUS,
   GATE_BARRIER_PADDING,
   GATE_INTERACT_DISTANCE,
+  GATE_PASS_WIDTH,
+  GATE_THICKNESS,
+  GATE_RING_DISTANCE,
+  SQUAD_RECOVERY_DISTANCE,
+  COMPANION_BODY_RADIUS,
+  WORLD_MAP_SEED,
+  STATIC_GRID_CELL_SIZE,
   LEADER_ZONE3_COMPANION_SLOTS,
   BOSS_SLAM_VFX_DURATION,
   MAX_LOOT_STACKS_PER_RESOURCE,

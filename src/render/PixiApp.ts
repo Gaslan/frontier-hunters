@@ -17,6 +17,7 @@ export class PixiApp {
   private accumulator = 0;
   private initialized = false;
   private destroyed = false;
+  private paused = false;
   private effectsQuality: EffectsQuality;
 
   private readonly onTick = (ticker: Ticker): void => {
@@ -25,18 +26,21 @@ export class PixiApp {
     }
 
     const frameDt = Math.min(ticker.deltaMS / 1000, MAX_FRAME_DT);
-    this.accumulator += frameDt;
 
-    while (this.accumulator >= FIXED_DT) {
-      this.simulation.step(FIXED_DT);
-      this.accumulator -= FIXED_DT;
+    if (!this.paused) {
+      this.accumulator += frameDt;
+
+      while (this.accumulator >= FIXED_DT) {
+        this.simulation.step(FIXED_DT);
+        this.accumulator -= FIXED_DT;
+      }
     }
 
     this.worldRenderer.render(
       this.simulation.getState(),
       this.app.screen.width,
       this.app.screen.height,
-      frameDt
+      this.paused ? 0 : frameDt
     );
   };
 
@@ -55,6 +59,13 @@ export class PixiApp {
     this.effectsQuality = quality;
     if (this.worldRenderer) {
       this.worldRenderer.setEffectsQuality(quality);
+    }
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (paused) {
+      this.accumulator = 0;
     }
   }
 
@@ -83,7 +94,8 @@ export class PixiApp {
     this.worldRenderer = new WorldRenderer(
       this.app.stage,
       this.simulation.getState(),
-      this.simulation.events
+      this.simulation.events,
+      this.simulation.getFogOfWar()
     );
     this.worldRenderer.setEffectsQuality(this.effectsQuality);
     this.worldRenderer.render(

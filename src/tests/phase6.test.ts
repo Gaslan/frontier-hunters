@@ -3,10 +3,10 @@ import {
   COMPANIONS,
   ENEMIES,
   FIXED_DT,
-  GATE_BARRIER_PADDING,
   LEADER_BASE_SPEED,
   LEADER_UNIT_ID,
   SQUAD_MEMBERS,
+  UNIT_BODY_RADIUS,
   ZONES,
 } from '../core/BalanceConfig';
 import { createEnemyState, Simulation } from '../core/Simulation';
@@ -18,25 +18,28 @@ import type {
 } from '../core/types';
 
 describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot', () => {
-  it('clamps leader at locked gate barrier and updates currentZone as leader crosses unlocked zones', () => {
+  it('clamps leader at locked East/West gate barriers and updates currentZone as leader crosses unlocked zones', () => {
     const sim = new Simulation({ enemies: [] });
     const state = sim.getState();
+    const eastGate = state.gates.find((g) => g.zoneToUnlock === 2)!;
+    const westGate = state.gates.find((g) => g.zoneToUnlock === 3)!;
 
     expect(state.currentZone).toBe(1);
     expect(state.unlockedZones).toEqual([1]);
 
-    // Walk straight north toward Gate 1 (y: 3600)
-    const stepsToGate1 =
-      Math.ceil(((state.leader.y - ZONES[2].maxY) / LEADER_BASE_SPEED) / FIXED_DT) + 60;
-    sim.setInput({ moveX: 0, moveY: -1 });
-    for (let i = 0; i < stepsToGate1; i++) {
+    // Walk straight east toward Kaya Göçüğü (x: 500, y: 0)
+    const stepsToEast = Math.ceil((eastGate.x / LEADER_BASE_SPEED) / FIXED_DT) + 60;
+    sim.setInput({ moveX: 1, moveY: 0 });
+    for (let i = 0; i < stepsToEast; i++) {
       sim.step(FIXED_DT);
     }
 
-    expect(state.leader.y).toBe(ZONES[2].maxY + GATE_BARRIER_PADDING);
-    expect(state.currentZone).toBe(1);
+    expect(state.leader.x).toBeLessThanOrEqual(
+      eastGate.x - eastGate.width * 0.5 - UNIT_BODY_RADIUS + 0.5
+    );
+    expect(state.currentZone).toBe(2);
 
-    // Defeat boss and pay cost to unlock Zone 2
+    // Defeat boss and pay cost to unlock Zone 2 (leader is right beside East gate)
     state.defeatedBosses.push('boss_redback');
     state.bank.leather = ZONES[2].gateCost.leather;
     state.bank.iron = ZONES[2].gateCost.iron;
@@ -45,29 +48,36 @@ describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot'
     expect(sim.unlockZoneGate(2)).toBe(true);
     expect(state.unlockedZones).toEqual([1, 2]);
 
-    // Now walking north enters Zone 2 and stops at Gate 2 (y: 2400)
-    const stepsToGate2 =
-      Math.ceil(((state.leader.y - ZONES[3].maxY) / LEADER_BASE_SPEED) / FIXED_DT) + 60;
-    for (let i = 0; i < stepsToGate2; i++) {
+    // Now walking east crosses through the unlocked gate into Zone 2
+    for (let i = 0; i < 120; i++) {
       sim.step(FIXED_DT);
     }
-    expect(state.leader.y).toBe(ZONES[3].maxY + GATE_BARRIER_PADDING);
-    expect(state.currentZone).toBe(2);
+    expect(state.leader.x).toBeGreaterThan(eastGate.x + eastGate.width);
+
+    // Walk west toward Yıkık Köprü (x: -500, y: 0)
+    const stepsToWest = Math.ceil(((state.leader.x - westGate.x) / LEADER_BASE_SPEED) / FIXED_DT) + 120;
+    sim.setInput({ moveX: -1, moveY: 0 });
+    for (let i = 0; i < stepsToWest; i++) {
+      sim.step(FIXED_DT);
+    }
+    expect(state.leader.x).toBeGreaterThanOrEqual(
+      westGate.x + westGate.width * 0.5 + UNIT_BODY_RADIUS - 0.5
+    );
+    expect(state.currentZone).toBe(3);
   });
 
   it('executes boss TELEGRAPH lifecycle, slams AoE on units inside circle, and allows dodging outside radius', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, enemies } = state;
 
-    // Give squad member to verify AoE hits both leader and squad
     state.bank.gold = SQUAD_MEMBERS.archer.unlockCostGold;
     expect(sim.recruitSquadMember('archer')).toBe(true);
     const archer = state.squadMembers[0];
 
-    // Place leader and boss outside camp in Zone 1
-    leader.x = 800;
-    leader.y = 3950;
+    // Place leader and boss in North Zone 1
+    leader.x = 0;
+    leader.y = -1700;
     leader.hp = 500;
     leader.maxHp = 500;
     leader.leftHand.cooldownRemaining = 999;
@@ -80,7 +90,7 @@ describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot'
     archer.leftHand.cooldownRemaining = 999;
     archer.rightHand.cooldownRemaining = 999;
 
-    const boss = createEnemyState('boss_redback', 'boss_redback', 800, 3810);
+    const boss = createEnemyState('boss_redback', 'boss_redback', 0, -1840);
     boss.patrolWaitTimer = 10;
     enemies.push(boss);
 
@@ -89,7 +99,6 @@ describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot'
     sim.events.on('boss:telegraph', (e) => telegraphs.push(e));
     sim.events.on('boss:slam', (e) => slams.push(e));
 
-    // Step once -> boss aggros and enters TELEGRAPH
     sim.step(FIXED_DT);
     expect(boss.aiState).toBe('TELEGRAPH');
     expect(boss.telegraph).not.toBeNull();
@@ -97,12 +106,10 @@ describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot'
     const bossStartX = boss.x;
     const bossStartY = boss.y;
 
-    // Halfway through duration: boss stays stationary, no slam yet
     const halfSteps = Math.floor(
       ((ENEMIES.boss_redback.telegraphDuration ?? 1.2) * 0.5) / FIXED_DT
     );
     for (let i = 0; i < halfSteps; i++) {
-      // Keep archer inside circle
       archer.x = boss.telegraph?.x ?? archer.x;
       archer.y = boss.telegraph?.y ?? archer.y;
       sim.step(FIXED_DT);
@@ -111,16 +118,14 @@ describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot'
     expect(boss.y).toBe(bossStartY);
     expect(slams).toHaveLength(0);
 
-    // Move leader OUTSIDE the red circle (dodge) while keeping archer INSIDE
-    const telegraphX = boss.telegraph?.x ?? 800;
-    const telegraphY = boss.telegraph?.y ?? 3950;
+    const telegraphX = boss.telegraph?.x ?? 0;
+    const telegraphY = boss.telegraph?.y ?? -1700;
     const telegraphRadius = boss.telegraph?.radius ?? 95;
     leader.x = telegraphX + telegraphRadius + 45;
     leader.y = telegraphY;
     const leaderHpBeforeSlam = leader.hp;
     const archerHpBeforeSlam = archer.hp;
 
-    // Advance past completion
     const remainSteps = Math.ceil(
       ((ENEMIES.boss_redback.telegraphDuration ?? 1.2) * 0.7) / FIXED_DT
     );
@@ -135,18 +140,24 @@ describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot'
 
     expect(slams).toHaveLength(1);
     expect(boss.telegraph).toBeNull();
-    expect(leader.hp).toBe(leaderHpBeforeSlam); // dodged!
+    expect(leader.hp).toBe(leaderHpBeforeSlam);
     expect(archer.hp).toBe(
       archerHpBeforeSlam - (ENEMIES.boss_redback.telegraphDamage ?? 0)
     );
   });
 
-  it('enforces boss-kill and resource gates, unlocks Zone 3 second companion slot, and emits zone:unlocked', () => {
+  it('enforces boss-kill, resource, and 200px proximity gates, unlocks Zone 3 second companion slot, and emits zone:unlocked', () => {
     const sim = new Simulation({ enemies: [] });
     const state = sim.getState();
+    const eastGate = state.gates.find((g) => g.zoneToUnlock === 2)!;
+    const westGate = state.gates.find((g) => g.zoneToUnlock === 3)!;
 
     const unlockedEvents: ZoneUnlockedEvent[] = [];
     sim.events.on('zone:unlocked', (e) => unlockedEvents.push(e));
+
+    // Move near East gate
+    state.leader.x = eastGate.x - 100;
+    state.leader.y = eastGate.y;
 
     // Fund resources, but boss not yet defeated -> must reject
     state.bank.leather = 500;
@@ -167,7 +178,9 @@ describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot'
     expect(state.bank).toEqual({ leather: 0, iron: 0, gold: 0 });
     expect(state.leaderMaxCompanionSlots).toBe(1);
 
-    // Unlock Zone 3 -> leader gets 2nd companion slot
+    // Move near West gate and unlock Zone 3 -> leader gets 2nd companion slot
+    state.leader.x = westGate.x + 100;
+    state.leader.y = westGate.y;
     state.defeatedBosses.push('boss_ironjaw');
     state.bank.leather =
       ZONES[3].gateCost.leather +
@@ -181,16 +194,17 @@ describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot'
     expect(state.leaderMaxCompanionSlots).toBe(2);
     expect(unlockedEvents).toEqual([{ zoneId: 2 }, { zoneId: 3 }]);
 
-    // Unlock hound & wolf -> both active simultaneously on leader
     expect(sim.unlockCompanion('hound')).toBe(true);
     expect(sim.unlockCompanion('wolf')).toBe(true);
     expect(state.unitCompanions[LEADER_UNIT_ID]).toEqual(['hound', 'wolf']);
     expect(state.companions).toHaveLength(2);
   });
 
-  it('persists unlockedZones, defeatedBosses, and 2 leader companions across save/load and handles legacy saves', () => {
+  it('persists unlockedZones, defeatedBosses, and 2 leader companions across save/load and restores leader safely at (0, 0)', () => {
     const simA = new Simulation({ enemies: [] });
     const stateA = simA.getState();
+    const eastGate = stateA.gates.find((g) => g.zoneToUnlock === 2)!;
+    const westGate = stateA.gates.find((g) => g.zoneToUnlock === 3)!;
 
     stateA.defeatedBosses.push('boss_redback', 'boss_ironjaw');
     stateA.bank.leather =
@@ -200,16 +214,28 @@ describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot'
       COMPANIONS.wolf.unlockCostLeather;
     stateA.bank.iron = ZONES[2].gateCost.iron + ZONES[3].gateCost.iron;
     stateA.bank.gold = ZONES[2].gateCost.gold + ZONES[3].gateCost.gold;
+
+    stateA.leader.x = eastGate.x - 100;
+    stateA.leader.y = eastGate.y;
     expect(simA.unlockZoneGate(2)).toBe(true);
+
+    stateA.leader.x = westGate.x + 100;
+    stateA.leader.y = westGate.y;
     expect(simA.unlockZoneGate(3)).toBe(true);
+
     expect(simA.unlockCompanion('hound')).toBe(true);
     expect(simA.unlockCompanion('wolf')).toBe(true);
 
     const exported = simA.exportSaveData();
     const simB = new Simulation({ enemies: [] });
+    simB.getState().leader.x = 1234;
+    simB.getState().leader.y = -999;
     simB.loadSaveData(exported);
     const stateB = simB.getState();
 
+    // Leader always restored safely to Ana Kamp (0, 0)
+    expect(stateB.leader.x).toBe(0);
+    expect(stateB.leader.y).toBe(0);
     expect(stateB.unlockedZones).toEqual([1, 2, 3]);
     expect(stateB.defeatedBosses).toEqual(['boss_redback', 'boss_ironjaw']);
     expect(stateB.gates[0].isUnlocked).toBe(true);
@@ -219,7 +245,6 @@ describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot'
     expect(stateB.unitCompanions[LEADER_UNIT_ID]).toEqual(['hound', 'wolf']);
     expect(stateB.companions).toHaveLength(2);
 
-    // Backward compatibility: legacy save without unlockedZones / defeatedBosses
     const legacySave: SaveData = {
       version: 1,
       bank: { leather: 20, iron: 10, gold: 30 },
@@ -237,5 +262,7 @@ describe('Phase 6 — 4 Biomes, Boss Telegraph, Zone Gates & 2nd Companion Slot'
     expect(simC.getState().unlockedZones).toEqual([1]);
     expect(simC.getState().defeatedBosses).toEqual([]);
     expect(simC.getState().leaderMaxCompanionSlots).toBe(1);
+    expect(simC.getState().leader.x).toBe(0);
+    expect(simC.getState().leader.y).toBe(0);
   });
 });

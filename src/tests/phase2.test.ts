@@ -19,20 +19,20 @@ import type {
 
 describe('Phase 2 — Enemy FSM, Loot & Cargo Limit, Camp Delivery & Healing', () => {
   it('transitions PATROL -> CHASE -> ATTACK when leader enters aggroRange, deals damage, and returns to PATROL when leader flees into camp', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, enemies } = state;
 
-    // Place a wild_boar outside camp
-    const boarX = campCenter.x + campRadius + 240;
-    const boarY = campCenter.y;
+    // Place a wild_boar outside camp in open space
+    const boarX = campCenter.x;
+    const boarY = campCenter.y - (campRadius + 240);
     const boar = createEnemyState('boar_1', 'wild_boar', boarX, boarY);
     boar.patrolWaitTimer = 10;
     enemies.push(boar);
 
     // Put leader outside camp, within boar aggroRange (105) but outside leader weapon range (84)
-    leader.x = boarX - (ENEMIES.wild_boar.aggroRange - 10);
-    leader.y = boarY;
+    leader.x = boarX;
+    leader.y = boarY + (ENEMIES.wild_boar.aggroRange - 10);
     // Prevent leader from killing the boar during the FSM chase/attack check
     leader.leftHand.cooldownRemaining = 999;
     leader.rightHand.cooldownRemaining = 999;
@@ -70,7 +70,7 @@ describe('Phase 2 — Enemy FSM, Loot & Cargo Limit, Camp Delivery & Healing', (
   });
 
   it('spawns loot on enemy death, collects nearby loot into cargo, and never exceeds maxCapacity', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, enemies, cargo } = state;
 
@@ -98,14 +98,18 @@ describe('Phase 2 — Enemy FSM, Loot & Cargo Limit, Camp Delivery & Healing', (
     sim.events.on('loot:spawned', (e) => spawned.push(e));
     sim.events.on('loot:collected', (e) => collected.push(e));
 
-    // One step kills the bandit, spawns 4 drops, and collects at most 2 (filling cargo to 20/20)
+    // One step kills the bandit, spawns drops from BalanceConfig, and collects at most 2 (filling cargo to 20/20)
+    const totalDrops =
+      ENEMIES.bandit_rookie.drops.leather +
+      ENEMIES.bandit_rookie.drops.iron +
+      ENEMIES.bandit_rookie.drops.gold;
     sim.step(FIXED_DT);
 
     expect(bandit.aiState).toBe('DEAD');
-    expect(spawned).toHaveLength(4);
+    expect(spawned).toHaveLength(totalDrops);
     expect(collected).toHaveLength(2);
     expect(cargo.currentLoad).toBe(cargo.maxCapacity);
-    expect(state.lootDrops).toHaveLength(2);
+    expect(state.lootDrops).toHaveLength(totalDrops - 2);
 
     // Stepping more while standing on remaining drops must never overflow cargo
     for (let i = 0; i < 30; i++) {
@@ -113,11 +117,11 @@ describe('Phase 2 — Enemy FSM, Loot & Cargo Limit, Camp Delivery & Healing', (
     }
 
     expect(cargo.currentLoad).toBe(cargo.maxCapacity);
-    expect(state.lootDrops).toHaveLength(2);
+    expect(state.lootDrops).toHaveLength(totalDrops - 2);
   });
 
   it('delivers cargo to bank, clears currentLoad to 0, and heals leader upon entering campRadius', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, cargo, bank } = state;
 
@@ -161,7 +165,7 @@ describe('Phase 2 — Enemy FSM, Loot & Cargo Limit, Camp Delivery & Healing', (
   });
 
   it('holds fallen leader at death spot, disengages enemies, then respawns at camp at full HP after delay', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, cargo, enemies } = state;
 

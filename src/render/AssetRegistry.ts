@@ -3,10 +3,10 @@ import { ENEMIES } from '../core/BalanceConfig';
 import type {
   CompanionId,
   EnemyTypeId,
+  MapObstacle,
   ResourceType,
   UnitRoleId,
   WeaponId,
-  WorldObstacle,
   ZoneId,
 } from '../core/types';
 
@@ -2103,207 +2103,172 @@ export function createBiomeLandmarkProp(
 }
 
 export function createObstacleVisual(
-  obstacle: Readonly<WorldObstacle>
+  obstacle: Readonly<MapObstacle>,
+  zoneId: ZoneId
 ): Container {
   const root = new Container();
   const g = new Graphics();
-  const { kind, zoneId, variant } = obstacle;
+  const { kind, radius: r } = obstacle;
+  const variant = Math.abs(Math.round(obstacle.x * 7 + obstacle.y * 13)) % 3;
 
-  if (kind === 'rock') {
-    const r = obstacle.radius ?? 30;
-    const baseColor =
-      zoneId === 1
-        ? 0x676b66
-        : zoneId === 2
-          ? 0x46524e
-          : zoneId === 3
-            ? 0x7c4e36
-            : 0x607080;
-    const darkColor =
-      zoneId === 1
-        ? 0x454944
-        : zoneId === 2
-          ? 0x2c3532
-          : zoneId === 3
-            ? 0x523121
-            : 0x3d4a57;
-    const highlightColor =
-      zoneId === 1
-        ? 0x8d928c
-        : zoneId === 2
-          ? 0x6b7c77
-          : zoneId === 3
-            ? 0xa46b4c
-            : 0xe2e8f0;
-    const strokeColor =
-      zoneId === 3 ? 0x2d190f : zoneId === 4 ? 0x1e293b : 0x1d201c;
-
-    // Grounded shadow ellipse
-    g.ellipse(2, r * 0.42, r * 1.04, r * 0.48).fill({
-      color: zoneId === 4 ? 0x334155 : SHADOW_COLOR,
-      alpha: 0.42,
+  if (kind === 'lake') {
+    // Sandy/muddy shoreline rim
+    g.circle(0, 0, r + 6).fill({
+      color: zoneId === 4 ? 0x94a3b8 : zoneId === 2 ? 0x6b604e : 0x5c5340,
+      alpha: 0.58,
     });
-
-    // Multi-faceted 2.5D boulder matching circular collision radius
-    const bulge = variant % 2 === 0 ? 1 : -1;
-    g.poly([
-      -r * 0.96, r * 0.12,
-      -r * 0.78, -r * 0.56,
-      -r * 0.12 * bulge, -r * 0.95,
-      r * 0.68, -r * 0.64,
-      r * 0.98, r * 0.08,
-      r * 0.72, r * 0.56,
-      -r * 0.2, r * 0.66,
-      -r * 0.82, r * 0.48,
-    ])
-      .fill(baseColor)
-      .stroke({ width: 2.2, color: strokeColor });
-
-    // Lower shaded side
-    g.poly([
-      -r * 0.92, r * 0.12,
-      -r * 0.2, r * 0.06,
-      r * 0.7, r * 0.54,
-      -r * 0.2, r * 0.64,
-      -r * 0.8, r * 0.46,
-    ]).fill({ color: darkColor, alpha: 0.72 });
-
-    // Sunlit top facet
-    g.poly([
-      -r * 0.62, -r * 0.46,
-      -r * 0.12 * bulge, -r * 0.84,
-      r * 0.56, -r * 0.52,
-      r * 0.12, -r * 0.14,
-      -r * 0.44, -r * 0.16,
-    ]).fill({ color: highlightColor, alpha: zoneId === 4 ? 0.94 : 0.7 });
-
-    // Biome accent (moss cap / wet sheen / rock fracture / snow rim)
-    if (zoneId === 1) {
-      g.ellipse(-r * 0.18, -r * 0.54, r * 0.46, r * 0.22).fill({
-        color: 0x4b703a,
-        alpha: 0.82,
-      });
-    } else if (zoneId === 2) {
-      g.ellipse(-r * 0.15, -r * 0.5, r * 0.42, r * 0.2).fill({
-        color: 0x3b5944,
-        alpha: 0.78,
-      });
-      g.moveTo(r * 0.28, -r * 0.48).lineTo(r * 0.46, r * 0.05).stroke({
-        width: 1.6,
-        color: 0x89a8a2,
-        alpha: 0.45,
-        cap: 'round',
-      });
-    } else if (zoneId === 3) {
-      g.moveTo(-r * 0.5, -r * 0.1).lineTo(r * 0.4, -r * 0.2).lineTo(r * 0.62, r * 0.12).stroke({
-        width: 1.6,
-        color: 0x3d2215,
-        alpha: 0.62,
-      });
-    } else {
-      g.ellipse(0, -r * 0.58, r * 0.58, r * 0.26).fill({
-        color: 0xf8fafc,
-        alpha: 0.92,
-      });
-    }
-
+    g.circle(0, 0, r).fill({
+      color: zoneId === 4 ? 0x335c6b : zoneId === 3 ? 0x1e4a52 : 0x1e444a,
+      alpha: 0.94,
+    });
+    // Deeper inner basin
+    g.circle(r * 0.08, r * 0.08, r * 0.72).fill({
+      color: 0x153138,
+      alpha: 0.72,
+    });
+    // Subtle sunlit surface reflection streaks
+    g.ellipse(-r * 0.25, -r * 0.28, r * 0.34, r * 0.14).fill({
+      color: 0x67a3b0,
+      alpha: 0.24,
+    });
+    g.ellipse(r * 0.22, -r * 0.06, r * 0.22, r * 0.08).fill({
+      color: 0x93c5d4,
+      alpha: 0.18,
+    });
+    g.circle(0, 0, r).stroke({ width: 2.2, color: 0x0f262b, alpha: 0.65 });
     root.addChild(g);
     return root;
   }
 
-  // kind === 'wall' (2.5D stone masonry wall matching rect footprint)
-  const w = obstacle.width ?? 100;
-  const h = obstacle.height ?? 26;
-  const hw = w * 0.5;
-  const hh = h * 0.5;
-  const wallHeight = 20;
+  if (kind === 'tree') {
+    const canopyR = r * 1.95;
+    const canopyMain =
+      zoneId === 1
+        ? 0x2f542d
+        : zoneId === 2
+          ? 0x4b573b
+          : zoneId === 3
+            ? 0x2c4a39
+            : 0x3a4d4c;
+    const canopyLight =
+      zoneId === 1
+        ? 0x46733f
+        : zoneId === 2
+          ? 0x697550
+          : zoneId === 3
+            ? 0x3e6951
+            : 0x708b8a;
 
-  const topColor =
-    zoneId === 1
-      ? 0x777970
-      : zoneId === 2
-        ? 0x525e57
-        : zoneId === 3
-          ? 0x8f6249
-          : 0xcbd5e1;
-  const faceColor =
-    zoneId === 1
-      ? 0x52544d
-      : zoneId === 2
-        ? 0x363f3a
-        : zoneId === 3
-          ? 0x623f2c
-          : 0x5b6b7a;
-  const mortarColor = zoneId === 3 ? 0x351e12 : zoneId === 4 ? 0x293542 : 0x22241f;
-  const strokeColor = zoneId === 3 ? 0x29170d : zoneId === 4 ? 0x1e293b : 0x181915;
+    // Ground contact shadow
+    g.ellipse(5, 8, canopyR * 0.92, canopyR * 0.68).fill({
+      color: SHADOW_COLOR,
+      alpha: 0.36,
+    });
+    // Narrow solid trunk matching collision radius
+    g.roundRect(-r * 0.42, -r * 0.4, r * 0.84, r * 1.1, 3)
+      .fill(0x4a3322)
+      .stroke({ width: 1.5, color: 0x26180f });
+    // Layered canopy silhouette
+    g.circle(0, -r * 0.75, canopyR * 0.88)
+      .fill(canopyMain)
+      .stroke({ width: 1.8, color: 0x162417 });
+    g.circle(-canopyR * 0.2, -r * 1.05, canopyR * 0.64).fill({
+      color: canopyLight,
+      alpha: 0.86,
+    });
+    if (zoneId === 4) {
+      g.ellipse(0, -r * 1.25, canopyR * 0.56, canopyR * 0.3).fill({
+        color: 0xe2e8f0,
+        alpha: 0.82,
+      });
+    }
+    root.addChild(g);
+    return root;
+  }
 
-  // Grounded contact shadow along base
-  g.roundRect(-hw + 3, -hh + 6, w, h + 4, 4).fill({
-    color: zoneId === 4 ? 0x334155 : SHADOW_COLOR,
-    alpha: 0.4,
+  // kind === 'rock_wall': tall layered high rock cliff matching circular collision radius
+  const heightFactor = Math.max(1.4, Math.min(2.6, obstacle.height ?? 1.8));
+  const lift = (heightFactor - 1) * Math.min(r * 0.32, 22);
+  const baseColor =
+    zoneId === 1
+      ? 0x676b66
+      : zoneId === 2
+        ? 0x5f5a51
+        : zoneId === 3
+          ? 0x46524e
+          : 0x7c4e36;
+  const darkColor =
+    zoneId === 1
+      ? 0x3f433e
+      : zoneId === 2
+        ? 0x3b3730
+        : zoneId === 3
+          ? 0x2c3532
+          : 0x4d2e1e;
+  const highlightColor =
+    zoneId === 1
+      ? 0x8d928c
+      : zoneId === 2
+        ? 0x857f74
+        : zoneId === 3
+          ? 0x6b7c77
+          : 0xa46b4c;
+  const strokeColor =
+    zoneId === 4 ? 0x2d190f : 0x1b1e1a;
+
+  // Grounded deep shadow
+  g.ellipse(4, r * 0.34, r * 1.08, r * 0.62).fill({
+    color: SHADOW_COLOR,
+    alpha: 0.44,
   });
 
-  // Vertical stone front face
-  g.roundRect(-hw, -hh - wallHeight + 8, w, h + wallHeight - 8, 3)
-    .fill(faceColor)
-    .stroke({ width: 2, color: strokeColor });
+  // Broad rock base / lower cliff skirt
+  const bulge = variant % 2 === 0 ? 1 : -1;
+  g.poly([
+    -r * 0.98, r * 0.16,
+    -r * 0.82, -r * 0.54,
+    -r * 0.14 * bulge, -r * 0.96,
+    r * 0.72, -r * 0.62,
+    r * 0.98, r * 0.12,
+    r * 0.74, r * 0.64,
+    -r * 0.22, r * 0.72,
+    -r * 0.84, r * 0.52,
+  ])
+    .fill(darkColor)
+    .stroke({ width: 2.2, color: strokeColor });
 
-  // Horizontal mortar course lines
-  const midFaceY = -hh + h * 0.4;
-  g.moveTo(-hw + 2, midFaceY)
-    .lineTo(hw - 2, midFaceY)
-    .stroke({ width: 1.4, color: mortarColor, alpha: 0.75 });
-
-  // Vertical masonry joints (adaptive for wide vs tall walls)
-  if (w >= h) {
-    const step = 24;
-    for (let x = -hw + step; x < hw - 8; x += step) {
-      g.moveTo(x, -hh).lineTo(x, midFaceY);
-      const offsetX = x + step * 0.5;
-      if (offsetX < hw - 6) {
-        g.moveTo(offsetX, midFaceY).lineTo(offsetX, hh);
-      }
-    }
-  } else {
-    const step = 22;
-    for (let y = -hh + step; y < hh - 6; y += step) {
-      g.moveTo(-hw + 2, y).lineTo(hw - 2, y);
-    }
-  }
-  g.stroke({ width: 1.3, color: mortarColor, alpha: 0.7 });
-
-  // Raised top coping stone cap
-  g.roundRect(-hw, -hh - wallHeight, w, h, 3)
-    .fill(topColor)
+  // Elevated upper rock plateau
+  g.poly([
+    -r * 0.86, r * 0.04 - lift,
+    -r * 0.68, -r * 0.62 - lift,
+    -r * 0.1 * bulge, -r * 0.9 - lift,
+    r * 0.64, -r * 0.54 - lift,
+    r * 0.84, r * 0.06 - lift,
+    r * 0.58, r * 0.44 - lift,
+    -r * 0.22, r * 0.5 - lift,
+    -r * 0.7, r * 0.34 - lift,
+  ])
+    .fill(baseColor)
     .stroke({ width: 1.8, color: strokeColor });
 
-  // Coping stone dividers & rim highlight
-  if (w >= h) {
-    for (let x = -hw + 26; x < hw - 10; x += 26) {
-      g.moveTo(x, -hh - wallHeight + 2).lineTo(x, hh - wallHeight - 2);
-    }
-    g.stroke({ width: 1.1, color: mortarColor, alpha: 0.55 });
-    g.moveTo(-hw + 4, -hh - wallHeight + 2.5)
-      .lineTo(hw - 4, -hh - wallHeight + 2.5)
-      .stroke({ width: 1.6, color: zoneId === 4 ? 0xffffff : 0xd6d3d1, alpha: 0.45 });
-  } else {
-    for (let y = -hh - wallHeight + 24; y < hh - wallHeight - 8; y += 24) {
-      g.moveTo(-hw + 2, y).lineTo(hw - 2, y);
-    }
-    g.stroke({ width: 1.1, color: mortarColor, alpha: 0.55 });
-  }
+  // Sunlit top facet
+  g.poly([
+    -r * 0.56, -r * 0.44 - lift,
+    -r * 0.1 * bulge, -r * 0.78 - lift,
+    r * 0.5, -r * 0.46 - lift,
+    r * 0.12, -r * 0.12 - lift,
+    -r * 0.4, -r * 0.16 - lift,
+  ]).fill({ color: highlightColor, alpha: 0.76 });
 
-  // Biome weathering on walls
-  if (zoneId === 1 || zoneId === 2) {
-    const mossX = variant % 2 === 0 ? -hw * 0.4 : hw * 0.3;
-    g.ellipse(mossX, -hh - wallHeight + h * 0.35, Math.min(18, hw * 0.45), 5).fill({
-      color: zoneId === 1 ? 0x4b703a : 0x3b5944,
-      alpha: 0.75,
+  if (zoneId === 1) {
+    g.ellipse(-r * 0.16, -r * 0.46 - lift, r * 0.42, r * 0.2).fill({
+      color: 0x4b703a,
+      alpha: 0.74,
     });
   } else if (zoneId === 4) {
-    g.roundRect(-hw + 3, -hh - wallHeight + 2, w - 6, Math.max(5, h * 0.45), 2).fill({
-      color: 0xf8fafc,
-      alpha: 0.85,
+    g.ellipse(0, -r * 0.52 - lift, r * 0.48, r * 0.22).fill({
+      color: 0xdbe4ee,
+      alpha: 0.45,
     });
   }
 

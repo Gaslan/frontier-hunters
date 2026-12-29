@@ -3,7 +3,6 @@ import {
   BLEED_BURST_BONUS,
   ENEMIES,
   FIXED_DT,
-  GATE_BARRIER_PADDING,
   HEAVY_AXE_BOSS_KNOCKBACK_DISTANCE,
   INITIAL_UNLOCKED_WEAPONS,
   IRON_MACE_BOSS_STUN_MULTIPLIER,
@@ -12,7 +11,6 @@ import {
   LEADER_DEFAULT_RIGHT_WEAPON,
   LEADER_UNIT_ID,
   WEAPONS,
-  ZONES,
 } from '../core/BalanceConfig';
 import { createEnemyState, Simulation } from '../core/Simulation';
 import type {
@@ -165,7 +163,7 @@ describe('Phase 7 — All 6 Weapons, Loadout Management & Physical Status Synerg
 
   it('short_bow applies 20% slow and reduces enemy chase distance traveled by ~20%', () => {
     const setupChaseSim = (withSlow: boolean) => {
-      const sim = new Simulation({ enemies: [] });
+      const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
       const state = sim.getState();
       const { leader, campCenter, campRadius, enemies } = state;
 
@@ -402,7 +400,7 @@ describe('Phase 7 — All 6 Weapons, Loadout Management & Physical Status Synerg
       1
     );
 
-    // Knockback clamped against locked Zone 2 gate barrier
+    // Knockback clamped against locked East Zone 2 gate barrier (x: 500, width: 48 -> left face 476)
     const simGate = new Simulation({ enemies: [] });
     const gateState = simGate.getState();
     gateState.bank.iron = WEAPONS.heavy_axe.unlockCostIron;
@@ -410,14 +408,15 @@ describe('Phase 7 — All 6 Weapons, Loadout Management & Physical Status Synerg
     expect(simGate.equipWeapon(LEADER_UNIT_ID, 'left', 'heavy_axe')).toBe(true);
     gateState.leader.rightHand.cooldownRemaining = 999;
 
-    const gateY = ZONES[2].maxY;
-    gateState.leader.x = 800;
-    gateState.leader.y = gateY + 90;
+    const eastGate = gateState.gates.find((g) => g.zoneToUnlock === 2)!;
+    const gateLeftFace = eastGate.x - eastGate.width * 0.5;
+    gateState.leader.x = gateLeftFace - 95;
+    gateState.leader.y = eastGate.y;
     const nearGate = createEnemyState(
       'gate_enemy',
       'wild_boar',
-      800,
-      gateY + 35
+      gateLeftFace - 35,
+      eastGate.y
     );
     nearGate.hp = 500;
     nearGate.maxHp = 500;
@@ -425,6 +424,6 @@ describe('Phase 7 — All 6 Weapons, Loadout Management & Physical Status Synerg
     gateState.enemies.push(nearGate);
 
     simGate.step(FIXED_DT);
-    expect(nearGate.y).toBe(gateY + GATE_BARRIER_PADDING);
+    expect(nearGate.x).toBeLessThanOrEqual(gateLeftFace - nearGate.radius + 0.5);
   });
 });

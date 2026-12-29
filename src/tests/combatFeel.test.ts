@@ -20,7 +20,7 @@ import { LocalSaveManager } from '../storage/LocalSaveManager';
 describe('Combat Feel — Movement Speed, Melee Reach & Standoff Distance', () => {
   it('halves leader base movement speed to 110 px/s', () => {
     expect(LEADER_BASE_SPEED).toBe(110);
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const startX = sim.getState().leader.x;
 
     sim.setInput({ moveX: 1, moveY: 0 });
@@ -57,7 +57,7 @@ describe('Combat Feel — Movement Speed, Melee Reach & Standoff Distance', () =
   });
 
   it('stops chasing enemy at standoff distance, attacks, and holds constant distance while both are stationary', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, enemies } = state;
 
@@ -111,7 +111,7 @@ describe('Combat Feel — Movement Speed, Melee Reach & Standoff Distance', () =
   });
 
   it('allows only a subtle weighty nudge when player leans into an engaged enemy, and stops once idle', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, enemies } = state;
 
@@ -174,7 +174,7 @@ describe('Combat Feel — Movement Speed, Melee Reach & Standoff Distance', () =
   });
 
   it('wanders organically along curved headings within ENEMY_PATROL_RADIUS during patrol', () => {
-    const sim = new Simulation({ enemies: [], seed: 123456 });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [], seed: 123456 });
     const state = sim.getState();
     const { leader, campCenter, campRadius, enemies } = state;
 
@@ -230,7 +230,7 @@ describe('Combat Feel — Movement Speed, Melee Reach & Standoff Distance', () =
   });
 
   it('keeps enemies patrolling calmly when leader is 150px away and does not attack', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, enemies } = state;
 
@@ -257,7 +257,7 @@ describe('Combat Feel — Movement Speed, Melee Reach & Standoff Distance', () =
   });
 
   it('provokes a distant patrolling enemy into CHASE when attacked with short_bow', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, enemies } = state;
 

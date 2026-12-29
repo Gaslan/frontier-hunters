@@ -91,10 +91,15 @@ export function App() {
     });
   }, []);
 
+  const handlePausedChange = useCallback((paused: boolean) => {
+    pixiAppRef.current?.setPaused(paused);
+  }, []);
+
   const handleResetProgress = useCallback(() => {
     saveManager.detach();
     saveManager.clear();
     clearSavedMinimapFog();
+    pixiAppRef.current?.setPaused(false);
     setSimulation(new Simulation());
     setSessionId((prev) => prev + 1);
   }, [saveManager]);
@@ -111,6 +116,7 @@ export function App() {
           onToggleMute={handleToggleMute}
           effectsQuality={effectsQuality}
           onToggleEffectsQuality={handleToggleEffectsQuality}
+          onPausedChange={handlePausedChange}
           onResetProgress={import.meta.env.DEV ? handleResetProgress : undefined}
         />
       </div>

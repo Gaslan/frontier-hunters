@@ -1,3 +1,5 @@
+import type { WorldMap } from './WorldMap';
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -137,20 +139,35 @@ export type UpgradeLevels = Record<UpgradeId, number>;
 
 export type ZoneId = 1 | 2 | 3 | 4;
 
-export type ObstacleKind = 'rock' | 'wall';
-export type ObstacleShape = 'circle' | 'rect';
+export type ObstacleKind = 'rock_wall' | 'lake' | 'tree';
 
-export interface WorldObstacle {
+export interface MapObstacle {
   readonly id: string;
   readonly kind: ObstacleKind;
-  readonly shape: ObstacleShape;
-  readonly zoneId: ZoneId;
   readonly x: number;
   readonly y: number;
-  readonly radius?: number;
-  readonly width?: number;
+  readonly radius: number;
   readonly height?: number;
-  readonly variant: number;
+  readonly blocksAir: boolean;
+  readonly blocksProjectiles: boolean;
+}
+
+export interface RoadPolyline {
+  readonly id: string;
+  readonly width: number;
+  readonly points: readonly Vec2[];
+}
+
+export interface MovementResolution {
+  x: number;
+  y: number;
+  collided: boolean;
+}
+
+export interface EnemySpawnSpec {
+  readonly typeId: EnemyTypeId;
+  readonly x: number;
+  readonly y: number;
 }
 
 export interface SaveData {
@@ -165,6 +182,7 @@ export interface SaveData {
   defeatedBosses?: EnemyTypeId[];
   unlockedWeapons?: WeaponId[];
   unitLoadouts?: Record<string, UnitLoadout>;
+  fogOfWarBase64?: string;
 }
 
 export type EnemyTypeId =
@@ -193,20 +211,28 @@ export interface TelegraphAttack {
   damage: number;
 }
 
+export type ZoneDirection = 'Kuzey' | 'Doğu' | 'Batı' | 'Güney';
+
 export interface ZoneConfig {
   readonly id: ZoneId;
+  readonly direction: ZoneDirection;
   readonly name: string;
-  readonly minY: number;
-  readonly maxY: number;
   readonly groundColor: number;
   readonly accentColor: number;
   readonly bossId: EnemyTypeId;
   readonly gateCost: Readonly<ResourceBundle>;
+  readonly patrolAnchor: Readonly<Vec2>;
 }
 
 export interface ZoneGateState {
+  id: string;
   zoneToUnlock: ZoneId;
-  gateY: number;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  orientation: 'horizontal' | 'vertical';
   requiredBossId: EnemyTypeId;
   cost: ResourceBundle;
   isUnlocked: boolean;
@@ -351,16 +377,23 @@ export interface CargoState {
 
 export interface GameState {
   time: number;
+  worldMinX: number;
+  worldMaxX: number;
+  worldMinY: number;
+  worldMaxY: number;
   worldWidth: number;
   worldHeight: number;
   campCenter: Vec2;
   campRadius: number;
   isInCamp: boolean;
+  leaderOnRoad: boolean;
   currentZone: ZoneId;
   unlockedZones: ZoneId[];
   defeatedBosses: EnemyTypeId[];
   gates: ZoneGateState[];
-  obstacles: WorldObstacle[];
+  obstacles: MapObstacle[];
+  roads: RoadPolyline[];
+  worldMap: Readonly<WorldMap>;
   leaderMaxCompanionSlots: number;
   leader: LeaderState;
   squadMembers: HumanUnitState[];
@@ -379,6 +412,8 @@ export interface GameState {
   leaderAttackerTimer: number;
   unlockedWeapons: WeaponId[];
   unitLoadouts: Record<string, UnitLoadout>;
+  waypoint: Vec2 | null;
+  fogVersion: number;
 }
 
 export interface WeaponAttackEvent {
@@ -508,6 +543,14 @@ export interface ZoneUnlockedEvent {
   zoneId: ZoneId;
 }
 
+export interface FogUpdatedEvent {
+  version: number;
+}
+
+export interface WaypointChangedEvent {
+  waypoint: Vec2 | null;
+}
+
 export type EnemyStatusEventType =
   | 'bleed'
   | 'slow'
@@ -558,4 +601,6 @@ export interface CoreEventMap {
   'boss:telegraph': BossTelegraphEvent;
   'boss:slam': BossSlamEvent;
   'zone:unlocked': ZoneUnlockedEvent;
+  'fog:updated': FogUpdatedEvent;
+  'waypoint:changed': WaypointChangedEvent;
 }

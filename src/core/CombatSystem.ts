@@ -2,7 +2,6 @@ import {
   BLEED_BURST_BONUS,
   BLEED_HIT_THRESHOLD,
   ENEMIES,
-  GATE_BARRIER_PADDING,
   HEAVY_AXE_BOSS_KNOCKBACK_DISTANCE,
   IRON_MACE_BOSS_STUN_MULTIPLIER,
   IRON_MACE_STUN_DURATION,
@@ -15,7 +14,6 @@ import {
 import { getEffectiveWeaponDamage } from './EconomySystem';
 import { clearEnemyStatus, provokeEnemy } from './EnemyAI';
 import type { EventBus } from './EventBus';
-import { resolveCircleAgainstObstacles } from './ObstacleSystem';
 import type { SpatialGrid } from './SpatialGrid';
 import type {
   CoreEventMap,
@@ -23,6 +21,7 @@ import type {
   GameState,
   HandSlot,
   HumanUnitState,
+  MovementResolution,
   WeaponSlotState,
 } from './types';
 
@@ -30,8 +29,10 @@ const TIMER_EPSILON = 1e-9;
 
 // Module-level reusable buffers to avoid allocations in the hot update loop.
 const queryBuffer: EnemyState[] = [];
+const filteredBuffer: EnemyState[] = [];
 const nearestTargets: EnemyState[] = [];
 const nearestDistSq: number[] = [];
+const kbMoveScratch: MovementResolution = { x: 0, y: 0, collided: false };
 
 function isAlive(enemy: EnemyState): boolean {
   return enemy.aiState !== 'DEAD' && enemy.hp > 0;
@@ -93,10 +94,35 @@ function selectNearestAliveTargets(
   }
 }
 
-function clamp(value: number, min: number, max: number): number {
-  if (value < min) return min;
-  if (value > max) return max;
-  return value;
+function applyKnockback(
+  enemy: EnemyState,
+  originX: number,
+  originY: number,
+  fallbackAngle: number,
+  distance: number,
+  state: Readonly<GameState>
+): void {
+  let dx = enemy.x - originX;
+  let dy = enemy.y - originY;
+  const dist = Math.hypot(dx, dy);
+  if (dist > TIMER_EPSILON) {
+    dx /= dist;
+    dy /= dist;
+  } else {
+    dx = Math.cos(fallbackAngle);
+    dy = Math.sin(fallbackAngle);
+  }
+
+  state.worldMap.resolveMovement(
+    enemy.x + dx * distance,
+    enemy.y + dy * distance,
+    enemy.radius,
+    false,
+    state.gates,
+    kbMoveScratch
+  );
+  enemy.x = kbMoveScratch.x;
+  enemy.y = kbMoveScratch.y;
 }
 
 function selectPierceTargets(
@@ -209,57 +235,6 @@ function selectPierceTargets(
   }
 }
 
-function applyKnockback(
-  enemy: EnemyState,
-  originX: number,
-  originY: number,
-  fallbackAngle: number,
-  distance: number,
-  state: Readonly<GameState>
-): void {
-  let dx = enemy.x - originX;
-  let dy = enemy.y - originY;
-  const dist = Math.hypot(dx, dy);
-  if (dist > TIMER_EPSILON) {
-    dx /= dist;
-    dy /= dist;
-  } else {
-    dx = Math.cos(fallbackAngle);
-    dy = Math.sin(fallbackAngle);
-  }
-
-  let minAllowedY = enemy.radius;
-  const { gates } = state;
-  for (let g = 0; g < gates.length; g++) {
-    const gate = gates[g];
-    if (!gate.isUnlocked && enemy.y >= gate.gateY) {
-      const barrierY = gate.gateY + GATE_BARRIER_PADDING;
-      if (barrierY > minAllowedY) {
-        minAllowedY = barrierY;
-      }
-    }
-  }
-
-  enemy.x = clamp(
-    enemy.x + dx * distance,
-    enemy.radius,
-    state.worldWidth - enemy.radius
-  );
-  enemy.y = clamp(
-    enemy.y + dy * distance,
-    minAllowedY,
-    state.worldHeight - enemy.radius
-  );
-  resolveCircleAgainstObstacles(
-    enemy,
-    enemy.radius,
-    state.obstacles,
-    state.worldWidth,
-    state.worldHeight,
-    minAllowedY
-  );
-}
-
 function processHandSlot(
   unit: HumanUnitState,
   state: Readonly<GameState>,
@@ -286,9 +261,33 @@ function processHandSlot(
 
   const weapon = WEAPONS[slot.weaponId];
   grid.queryRadius(unit.x, unit.y, weapon.range, queryBuffer);
+
+  let candidates: EnemyState[] = queryBuffer;
+  if (weapon.animType === 'shoot') {
+    filteredBuffer.length = 0;
+    for (let i = 0; i < queryBuffer.length; i++) {
+      const candidate = queryBuffer[i];
+      if (!isAlive(candidate)) {
+        continue;
+      }
+      if (
+        state.worldMap.isLineBlockedByProjectileObstacle(
+          unit.x,
+          unit.y,
+          candidate.x,
+          candidate.y
+        )
+      ) {
+        continue;
+      }
+      filteredBuffer.push(candidate);
+    }
+    candidates = filteredBuffer;
+  }
+
   if (weapon.effectType === 'pierce') {
     selectPierceTargets(
-      queryBuffer,
+      candidates,
       unit.x,
       unit.y,
       weapon.range,
@@ -299,7 +298,7 @@ function processHandSlot(
     );
   } else {
     selectNearestAliveTargets(
-      queryBuffer,
+      candidates,
       unit.x,
       unit.y,
       weapon.maxTargets,

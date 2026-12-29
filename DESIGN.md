@@ -97,3 +97,44 @@ src/
 * **Faz 8:** 2.5D stilize gerçekçi sprite/atlas entegrasyonu, kesme VFX, *hit-stop*, ekran sarsıntısı ve ses efektleri.
 * **Faz 9:** Çevrimdışı kazanç hesaplayıcı (4 saat tavan) ve ödüllü reklam yer tutucuları (Uçan Kurye, 2x Teslimat, Boss Dirilme).
 * **Faz 10:** Capacitor Android/iOS paketleme, dokunmatik geri bildirim (*haptics*) ve 9:16 *safe-area* optimizasyonu.
+
+---
+
+## 9. V2 — 4 Yönlü 6400×6400 Harita ve Doğal Engeller
+Harita tek yönlü dikey şerit yerine, merkezinde **Ana Kamp `(0, 0)`** bulunan `6400×6400` (`-3200..+3200`) radyal bir dünya olarak kurgulanır:
+
+* **Kuzey — Sınır Ormanı (Başlangıçta Açık):** **Deri & Post** odağı (Domuz, Kurt, *Kızıl Sırt*).
+* **Doğu — Eski Taş Ocağı & Geçit (1. Kapı: Kaya Göçüğü):** **Demir & Hurda** odağı (Haydutlar, *Demir Çene*).
+* **Batı — Göl Kıyısı & Sisli Bataklık (2. Kapı: Yıkık Köprü):** **Altın & Hazine** odağı (Bataklık Ayısı, Kaçak Avcı).
+* **Güney — Kızıl Kanyon & Karlı Zirve (3. ve 4. Kapılar: Demir Barikat):** İleri seviye karma kaynaklar, Lider 2. hayvan slotu ve son Boss'lar (*Kanyon Zırhlısı*, *Buzul Savaş Beyi*).
+
+**Coğrafi Kurallar:**
+* **Yüksek Kaya Duvarları & Göller:** Bölgeler birbirinden doğal kaya duvarları ve göllerle ayrılır; aralarında yalnızca `~220 px` genişliğinde dar geçit kapıları bulunur.
+* **Hava ve Menzilli İstisnası:** Kara birimleri gölden geçemez; **Dağ Şahini** ve **Kısa Yay okları** göl üzerinden geçerek karşı kıyıya vurabilir.
+* **Matematiksel Yollar:** Ana kamptan 4 yöne uzanan toprak yollar `polyline` olarak tanımlanır; yolda yürüyen ekip **+%10 hareket hızı** kazanır.
+* **Chunk Sistemi (`8×8` / `800×800 px`):** Oyuncudan uzak chunk'lardaki düşman yapay zekâsı ve animasyonları uyutulur.
+
+---
+
+## 10. V2 — Keşif Sisi (Fog of War) ve İki Kademeli Mini-Harita
+* **Kalıcı Keşif Sisi:** `64×64` hücrelik (`100×100 px`) 2 durumlu (`0: Kapalı`, `1: Açık`) ızgara; lider hareket ettikçe `450 px` yarıçap açılır. `SaveData` içine **512 baytlık** bit-paketli Base64 olarak kaydedilir.
+* **Kompakt Radar (9:16 Sağ Üst):** `~90 px` çapında dairesel radar. Ana Kamp ve işaretli hedef görüş alanı dışındaysa çember kenarına sabitlenir (*edge clamping*).
+* **Tam Ekran Dünya Haritası:** Radara dokununca oyun duraklar; tüm `6400×6400` harita, biyom adları, kapılar, Boss ikonları görünür ve dokunulan noktaya **Hedef İşareti (Waypoint)** konabilir.
+
+---
+
+## 11. V2 — Three.js 3/4 Üstten 3D Görsel Mimari
+* **Kamera:** `~52°` eğimli, dar FOV (`38°`) 3/4 üstten perspektif kamera. Core `(x, y)` düzlemi doğrudan Three.js `(x, 0, y)` düzlemine eşlenir.
+* **Zemin ve Su:** `WorldMap` verisinden üretilen `1024×1024` *splatmap* ile 4 biyom PBR dokusu ve toprak yollar yumuşak geçişlerle harmanlanır; göllerde UV kaydırmalı *Normal Map* dalgalanması kullanılır.
+* **Doğa Objeleri:** Yüzlerce yüksek kaya duvarı, ağaç ve çalı `THREE.InstancedMesh` ile tek seferde (5–6 draw call) çizilir.
+* **Gerçekçi Karakter & Bağımsız Çift Silah:** Mixamo animasyonlu `.glb` (Draco) karakterler; alt gövde `Idle/Run` oynatırken üst gövde/kollar bağımsız saldırı kliplerini harmanlar. 6 adet 3D silah doğrudan `mixamorigLeftHand` ve `mixamorigRightHand` kemik soketlerine (*Bone Sockets*) takılır.
+
+---
+
+## 12. V2 Fazlı Geliştirme Planı (V2.1 – V2.6)
+* **V2.1:** 4 yönlü `6400×6400` harita, yüksek kaya duvarları, göller, toprak yollar, kaygan çarpışma, chunk uykusu ve `test:balance` kalibrasyonu.
+* **V2.2:** `FogOfWar` (`64×64` + 512 bayt kayıt) ve iki kademeli mini-harita (kompakt radar + tam ekran harita/waypoint).
+* **V2.3:** PixiJS'ten Three.js 3/4 üstten 3D motoruna geçiş (hareketli gölge kamerası + prosedürel 3D birimler).
+* **V2.4:** Splatmap PBR zemin, yollar, animasyonlu göller, `InstancedMesh` yüksek kayalar/ağaçlar ve 3D dünya sisi.
+* **V2.5:** `.glb` karakter yükleyici (`ModelRegistry`), `SkeletonUtils.clone`, Mixamo üst/alt gövde animasyon harmanlama ve `Bone Sockets` çift silah sistemi.
+* **V2.6:** 3D hayvan yoldaşlar, düşman/Boss `.glb` modelleri, 3D VFX havuzu ve 60 FPS mobil optimizasyon cilası.

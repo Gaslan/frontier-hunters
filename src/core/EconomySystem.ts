@@ -1,6 +1,7 @@
 import {
   COMPANIONS,
   ENEMIES,
+  GATE_INTERACT_DISTANCE,
   LEADER_BASE_CARGO_CAPACITY,
   LEADER_BASE_HP,
   LEADER_BASE_HP_REGEN,
@@ -20,13 +21,12 @@ import {
   SQUAD_MEMBER_MAX_COMPANION_SLOTS,
   UPGRADES,
   WEAPONS,
-  ZONES,
-  ZONE_IDS,
 } from './BalanceConfig';
 import { createCompanionState } from './CompanionAI';
 import type { EventBus } from './EventBus';
 import { createSquadMemberState, getSquadMaxHpMultiplier } from './SquadSystem';
 import type { SpatialGrid } from './SpatialGrid';
+import { getZoneIdAt } from './WorldMap';
 import type {
   CompanionId,
   CompanionState,
@@ -36,6 +36,7 @@ import type {
   HandSlot,
   HumanUnitState,
   LootDrop,
+  MovementResolution,
   ResourceType,
   SquadMemberId,
   UnitLoadout,
@@ -45,11 +46,14 @@ import type {
   ZoneId,
 } from './types';
 
+export { getZoneIdAt };
+
 const RESOURCE_TYPES: readonly ResourceType[] = ['leather', 'iron', 'gold'];
 const WORLD_LOOT_MARGIN = 16;
 
-// Module-level reusable buffer to avoid allocations in the hot update loop.
+// Module-level reusable buffers to avoid allocations in the hot update loop.
 const lootQueryBuffer: LootDrop[] = [];
+const lootResolveScratch: MovementResolution = { x: 0, y: 0, collided: false };
 
 function clamp(value: number, min: number, max: number): number {
   if (value < min) return min;
@@ -65,8 +69,10 @@ export function spawnLootForEnemy(
   nextLootId: () => string
 ): void {
   const drops = ENEMIES[enemy.typeId].drops;
-  const maxX = state.worldWidth - WORLD_LOOT_MARGIN;
-  const maxY = state.worldHeight - WORLD_LOOT_MARGIN;
+  const minX = state.worldMinX + WORLD_LOOT_MARGIN;
+  const maxX = state.worldMaxX - WORLD_LOOT_MARGIN;
+  const minY = state.worldMinY + WORLD_LOOT_MARGIN;
+  const maxY = state.worldMaxY - WORLD_LOOT_MARGIN;
 
   for (let r = 0; r < RESOURCE_TYPES.length; r++) {
     const resourceType = RESOURCE_TYPES[r];
@@ -87,16 +93,18 @@ export function spawnLootForEnemy(
         LOOT_SCATTER_RADIUS_MIN +
         nextRandom() * (LOOT_SCATTER_RADIUS_MAX - LOOT_SCATTER_RADIUS_MIN);
 
-      const x = clamp(
-        enemy.x + Math.cos(angle) * dist,
-        WORLD_LOOT_MARGIN,
-        maxX
+      const rawX = clamp(enemy.x + Math.cos(angle) * dist, minX, maxX);
+      const rawY = clamp(enemy.y + Math.sin(angle) * dist, minY, maxY);
+      state.worldMap.resolveMovement(
+        rawX,
+        rawY,
+        8,
+        false,
+        state.gates,
+        lootResolveScratch
       );
-      const y = clamp(
-        enemy.y + Math.sin(angle) * dist,
-        WORLD_LOOT_MARGIN,
-        maxY
-      );
+      const x = clamp(lootResolveScratch.x, minX, maxX);
+      const y = clamp(lootResolveScratch.y, minY, maxY);
 
       const id = nextLootId();
       state.lootDrops.push({
@@ -544,8 +552,10 @@ export function syncSquadMembers(state: GameState): void {
           memberId,
           state.leader,
           state.formationAngle,
-          state.worldWidth,
-          state.worldHeight,
+          state.worldMinX,
+          state.worldMaxX,
+          state.worldMinY,
+          state.worldMaxY,
           hpMult
         )
       );
@@ -629,8 +639,10 @@ export function syncActiveCompanions(state: GameState): void {
             typeId,
             unit.x,
             unit.y,
-            state.worldWidth,
-            state.worldHeight,
+            state.worldMinX,
+            state.worldMaxX,
+            state.worldMinY,
+            state.worldMaxY,
             unit.id,
             slotIndex
           )
@@ -773,17 +785,6 @@ export function equipCompanion(
   return assignCompanionToUnit(state, state.leader.id, typeId, eventBus);
 }
 
-export function getZoneIdForY(y: number): ZoneId {
-  for (let i = 0; i < ZONE_IDS.length; i++) {
-    const zoneId = ZONE_IDS[i];
-    const zone = ZONES[zoneId];
-    if (y >= zone.minY && y <= zone.maxY) {
-      return zoneId;
-    }
-  }
-  return y < 0 ? 4 : 1;
-}
-
 export function canUnlockZoneGate(
   state: Readonly<GameState>,
   zoneToUnlock: ZoneId
@@ -796,6 +797,15 @@ export function canUnlockZoneGate(
     }
   }
   if (!targetGate || targetGate.isUnlocked) {
+    return false;
+  }
+
+  // Direction-independent Euclidean proximity check to the locked gate
+  const distToGate = Math.hypot(
+    state.leader.x - targetGate.x,
+    state.leader.y - targetGate.y
+  );
+  if (distToGate > GATE_INTERACT_DISTANCE) {
     return false;
   }
 

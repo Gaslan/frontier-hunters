@@ -64,7 +64,7 @@ describe('Phase 4 — Animal Companions (CompanionAI), Status Effects, and Kenne
   });
 
   it('hound applies taunt on attack and forces enemy to damage hound instead of leader', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, enemies } = state;
 
@@ -116,7 +116,7 @@ describe('Phase 4 — Animal Companions (CompanionAI), Status Effects, and Kenne
   });
 
   it('wolf applies bleed on attack, drains enemy HP over time without further hits, and drops loot on bleed kill', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, enemies } = state;
 
@@ -179,7 +179,7 @@ describe('Phase 4 — Animal Companions (CompanionAI), Status Effects, and Kenne
   });
 
   it('hawk applies stun on attack, freezing enemy position and preventing enemy attacks on leader', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, enemies } = state;
 
@@ -266,7 +266,7 @@ describe('Phase 4 — Animal Companions (CompanionAI), Status Effects, and Kenne
   });
 
   it('keeps companions close to leader, ignores calm PATROL enemies, switches immediately onto hero attacker, and leashes back', () => {
-    const sim = new Simulation({ enemies: [] });
+    const sim = new Simulation({ enemies: [], obstacles: [], roads: [], gates: [] });
     const state = sim.getState();
     const { leader, campCenter, campRadius, enemies } = state;
 

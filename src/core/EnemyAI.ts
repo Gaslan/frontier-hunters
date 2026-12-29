@@ -13,14 +13,12 @@ import {
   ENEMY_PATROL_WAIT_MIN,
   ENEMY_SEPARATION_GAP,
   ENEMY_STANDOFF_PUSH_SPEED,
-  GATE_BARRIER_PADDING,
   LEADER_RESPAWN_DELAY,
   SQUAD_MEMBERS,
   SQUAD_RESPAWN_DELAY,
   UNIT_BODY_RADIUS,
 } from './BalanceConfig';
 import type { EventBus } from './EventBus';
-import { resolveCircleAgainstObstacles } from './ObstacleSystem';
 import { computeFormationTarget, normalizeAngle } from './SquadSystem';
 import type {
   CompanionState,
@@ -29,11 +27,14 @@ import type {
   EnemyStatusEffects,
   GameState,
   HumanUnitState,
+  MovementResolution,
   Vec2,
 } from './types';
 
 const TIMER_EPSILON = 1e-9;
 const respawnPosScratch: Vec2 = { x: 0, y: 0 };
+const enemyMoveScratch: MovementResolution = { x: 0, y: 0, collided: false };
+const enemySteerScratch: MovementResolution = { x: 0, y: 0, collided: false };
 
 export function clearEnemyStatus(status: EnemyStatusEffects): void {
   status.bleedTimer = 0;
@@ -93,26 +94,6 @@ export function provokeEnemy(
   ) {
     enemy.aiState = 'CHASE';
   }
-}
-
-function clampEnemyYForLockedGates(
-  enemyY: number,
-  nextY: number,
-  radius: number,
-  state: Readonly<GameState>
-): number {
-  let minAllowedY = radius;
-  const { gates } = state;
-  for (let g = 0; g < gates.length; g++) {
-    const gate = gates[g];
-    if (!gate.isUnlocked && enemyY >= gate.gateY) {
-      const barrierY = gate.gateY + GATE_BARRIER_PADDING;
-      if (barrierY > minAllowedY) {
-        minAllowedY = barrierY;
-      }
-    }
-  }
-  return clamp(nextY, minAllowedY, state.worldHeight - radius);
 }
 
 function startPatrolStroll(
@@ -279,8 +260,10 @@ function moveToward(
   targetX: number,
   targetY: number,
   maxStep: number,
-  worldWidth: number,
-  worldHeight: number
+  worldMinX: number,
+  worldMaxX: number,
+  worldMinY: number,
+  worldMaxY: number
 ): number {
   const dx = targetX - enemy.x;
   const dy = targetY - enemy.y;
@@ -291,21 +274,21 @@ function moveToward(
   }
 
   if (dist <= maxStep) {
-    enemy.x = clamp(targetX, enemy.radius, worldWidth - enemy.radius);
-    enemy.y = clamp(targetY, enemy.radius, worldHeight - enemy.radius);
+    enemy.x = clamp(targetX, worldMinX + enemy.radius, worldMaxX - enemy.radius);
+    enemy.y = clamp(targetY, worldMinY + enemy.radius, worldMaxY - enemy.radius);
     return 0;
   }
 
   const invDist = 1 / dist;
   enemy.x = clamp(
     enemy.x + dx * invDist * maxStep,
-    enemy.radius,
-    worldWidth - enemy.radius
+    worldMinX + enemy.radius,
+    worldMaxX - enemy.radius
   );
   enemy.y = clamp(
     enemy.y + dy * invDist * maxStep,
-    enemy.radius,
-    worldHeight - enemy.radius
+    worldMinY + enemy.radius,
+    worldMaxY - enemy.radius
   );
   return dist - maxStep;
 }
@@ -389,7 +372,16 @@ export function respawnLeaderAtCamp(
   state: GameState,
   eventBus: EventBus<CoreEventMap>
 ): void {
-  const { leader, campCenter, squadMembers, worldWidth, worldHeight } = state;
+  const {
+    leader,
+    campCenter,
+    squadMembers,
+    worldMinX,
+    worldMaxX,
+    worldMinY,
+    worldMaxY,
+    worldMap,
+  } = state;
 
   leader.x = campCenter.x;
   leader.y = campCenter.y;
@@ -401,6 +393,8 @@ export function respawnLeaderAtCamp(
   state.leaderAttackerId = null;
   state.leaderAttackerTimer = 0;
   state.isInCamp = true;
+  state.leaderOnRoad = worldMap.isPointOnRoad(campCenter.x, campCenter.y);
+  state.currentZone = worldMap.getZoneAt(campCenter.x, campCenter.y);
 
   for (let i = 0; i < squadMembers.length; i++) {
     const member = squadMembers[i];
@@ -410,8 +404,10 @@ export function respawnLeaderAtCamp(
         campCenter.y,
         state.formationAngle,
         SQUAD_MEMBERS[member.roleId].formationSlot,
-        worldWidth,
-        worldHeight,
+        worldMinX,
+        worldMaxX,
+        worldMinY,
+        worldMaxY,
         respawnPosScratch
       );
       member.x = respawnPosScratch.x;
@@ -458,7 +454,17 @@ export function updateEnemies(
   nextRandom: () => number,
   onEnemyDefeated: (enemy: EnemyState) => void
 ): boolean {
-  const { enemies, leader, companions, worldWidth, worldHeight } = state;
+  const {
+    enemies,
+    leader,
+    companions,
+    worldMinX,
+    worldMaxX,
+    worldMinY,
+    worldMaxY,
+    worldMap,
+    gates,
+  } = state;
   let leaderDefeated = false;
 
   if (state.isInCamp || leader.hp <= 0 || leader.respawnTimer > 0) {
@@ -498,6 +504,11 @@ export function updateEnemies(
           clearEnemyStatus(enemy.status);
         }
       }
+      continue;
+    }
+
+    // Chunk sleep: skip AI and status updates for alive enemies outside the 3×3 chunk window.
+    if (!worldMap.isChunkActive(enemy.x, enemy.y, leader.x, leader.y)) {
       continue;
     }
 
@@ -719,47 +730,23 @@ export function updateEnemies(
             smooth *
             dt;
 
-          const prevY = enemy.y;
           const desiredX = enemy.x + Math.cos(enemy.patrolHeading) * stepDist;
           const desiredY = enemy.y + Math.sin(enemy.patrolHeading) * stepDist;
-          const clampedX = clamp(
+          worldMap.resolveMovement(
             desiredX,
-            enemy.radius,
-            worldWidth - enemy.radius
-          );
-          const clampedY = clampEnemyYForLockedGates(
-            prevY,
             desiredY,
             enemy.radius,
-            state
+            false,
+            gates,
+            enemyMoveScratch
           );
-          enemy.x = clampedX;
-          enemy.y = clampedY;
+          enemy.x = enemyMoveScratch.x;
+          enemy.y = enemyMoveScratch.y;
 
-          let minObsY = enemy.radius;
-          const { gates } = state;
-          for (let g = 0; g < gates.length; g++) {
-            const gate = gates[g];
-            if (!gate.isUnlocked && prevY >= gate.gateY) {
-              const barrierY = gate.gateY + GATE_BARRIER_PADDING;
-              if (barrierY > minObsY) {
-                minObsY = barrierY;
-              }
-            }
-          }
-          const hitObstacle = resolveCircleAgainstObstacles(
-            enemy,
-            enemy.radius,
-            state.obstacles,
-            worldWidth,
-            worldHeight,
-            minObsY
-          );
-
-          if (clampedX !== desiredX || clampedY !== desiredY || hitObstacle) {
+          if (enemyMoveScratch.collided) {
             if (distFromSpawn > TIMER_EPSILON) {
               enemy.patrolHeading = normalizeAngle(
-                Math.atan2(toSpawnY, toSpawnX) + (hitObstacle ? 0.65 : 0)
+                Math.atan2(toSpawnY, toSpawnX) + 0.65
               );
             } else {
               enemy.patrolHeading = normalizeAngle(
@@ -770,13 +757,13 @@ export function updateEnemies(
 
           enemy.patrolTargetX = clamp(
             enemy.x + Math.cos(enemy.patrolHeading) * 32,
-            enemy.radius,
-            worldWidth - enemy.radius
+            worldMinX + enemy.radius,
+            worldMaxX - enemy.radius
           );
           enemy.patrolTargetY = clamp(
             enemy.y + Math.sin(enemy.patrolHeading) * 32,
-            enemy.radius,
-            worldHeight - enemy.radius
+            worldMinY + enemy.radius,
+            worldMaxY - enemy.radius
           );
 
           if (enemy.patrolMoveTimer <= TIMER_EPSILON) {
@@ -811,28 +798,67 @@ export function updateEnemies(
             ? Math.min(effectiveSpeed * dt, Math.max(0, dist - standoffDist))
             : effectiveSpeed * dt;
         if (maxStep > 0) {
+          const prevX = enemy.x;
           const prevY = enemy.y;
-          moveToward(enemy, targetX, targetY, maxStep, worldWidth, worldHeight);
-          enemy.y = clampEnemyYForLockedGates(prevY, enemy.y, enemy.radius, state);
-          let minObsY = enemy.radius;
-          const { gates } = state;
-          for (let g = 0; g < gates.length; g++) {
-            const gate = gates[g];
-            if (!gate.isUnlocked && prevY >= gate.gateY) {
-              const barrierY = gate.gateY + GATE_BARRIER_PADDING;
-              if (barrierY > minObsY) {
-                minObsY = barrierY;
+          moveToward(
+            enemy,
+            targetX,
+            targetY,
+            maxStep,
+            worldMinX,
+            worldMaxX,
+            worldMinY,
+            worldMaxY
+          );
+          worldMap.resolveMovement(
+            enemy.x,
+            enemy.y,
+            enemy.radius,
+            false,
+            gates,
+            enemyMoveScratch
+          );
+          enemy.x = enemyMoveScratch.x;
+          enemy.y = enemyMoveScratch.y;
+
+          // Lightweight local steering when blocked by a rock/lake/gate
+          if (enemyMoveScratch.collided) {
+            const movedDist = Math.hypot(enemy.x - prevX, enemy.y - prevY);
+            if (movedDist < maxStep * 0.5 && dist > TIMER_EPSILON) {
+              const dirX = dxTarget / dist;
+              const dirY = dyTarget / dist;
+              const perpX = -dirY;
+              const perpY = dirX;
+              const probeDist = enemy.radius + 14;
+              const leftBlocked = worldMap.isPointBlocked(
+                prevX + perpX * probeDist,
+                prevY + perpY * probeDist,
+                enemy.radius,
+                false,
+                gates
+              );
+              const rightBlocked = worldMap.isPointBlocked(
+                prevX - perpX * probeDist,
+                prevY - perpY * probeDist,
+                enemy.radius,
+                false,
+                gates
+              );
+              const side = !leftBlocked ? 1 : !rightBlocked ? -1 : 0;
+              if (side !== 0) {
+                worldMap.resolveMovement(
+                  prevX + perpX * side * maxStep * 0.85,
+                  prevY + perpY * side * maxStep * 0.85,
+                  enemy.radius,
+                  false,
+                  gates,
+                  enemySteerScratch
+                );
+                enemy.x = enemySteerScratch.x;
+                enemy.y = enemySteerScratch.y;
               }
             }
           }
-          resolveCircleAgainstObstacles(
-            enemy,
-            enemy.radius,
-            state.obstacles,
-            worldWidth,
-            worldHeight,
-            minObsY
-          );
         }
         const postDx = targetX - enemy.x;
         const postDy = targetY - enemy.y;
@@ -943,6 +969,9 @@ export function updateEnemies(
       if (a.hp <= 0 || a.status.stunTimer > 0) {
         continue;
       }
+      if (!worldMap.isChunkActive(a.x, a.y, leader.x, leader.y)) {
+        continue;
+      }
       for (let j = i + 1; j < enemies.length; j++) {
         const b = enemies[j];
         if (
@@ -951,6 +980,9 @@ export function updateEnemies(
           continue;
         }
         if (b.hp <= 0 || b.status.stunTimer > 0) {
+          continue;
+        }
+        if (!worldMap.isChunkActive(b.x, b.y, leader.x, leader.y)) {
           continue;
         }
         const minDist = a.radius + b.radius + ENEMY_SEPARATION_GAP;
@@ -969,28 +1001,26 @@ export function updateEnemies(
           ny = dy / dist;
         }
         const halfPush = Math.min((minDist - dist) * 0.5, halfMaxPush);
-        const prevAY = a.y;
-        const prevBY = b.y;
-        a.x = clamp(a.x - nx * halfPush, a.radius, worldWidth - a.radius);
-        a.y = clampEnemyYForLockedGates(prevAY, a.y - ny * halfPush, a.radius, state);
-        b.x = clamp(b.x + nx * halfPush, b.radius, worldWidth - b.radius);
-        b.y = clampEnemyYForLockedGates(prevBY, b.y + ny * halfPush, b.radius, state);
-        resolveCircleAgainstObstacles(
-          a,
+        worldMap.resolveMovement(
+          a.x - nx * halfPush,
+          a.y - ny * halfPush,
           a.radius,
-          state.obstacles,
-          worldWidth,
-          worldHeight,
-          a.radius
+          false,
+          gates,
+          enemyMoveScratch
         );
-        resolveCircleAgainstObstacles(
-          b,
+        a.x = enemyMoveScratch.x;
+        a.y = enemyMoveScratch.y;
+        worldMap.resolveMovement(
+          b.x + nx * halfPush,
+          b.y + ny * halfPush,
           b.radius,
-          state.obstacles,
-          worldWidth,
-          worldHeight,
-          b.radius
+          false,
+          gates,
+          enemyMoveScratch
         );
+        b.x = enemyMoveScratch.x;
+        b.y = enemyMoveScratch.y;
       }
     }
   }

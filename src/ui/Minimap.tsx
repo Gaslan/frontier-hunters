@@ -2,9 +2,12 @@ import { useEffect, useRef } from 'react';
 import {
   HUD_UPDATE_INTERVAL_MS,
   WORLD_HEIGHT,
+  WORLD_MAX_X,
+  WORLD_MAX_Y,
+  WORLD_MIN_X,
+  WORLD_MIN_Y,
   WORLD_WIDTH,
   ZONES,
-  ZONE_IDS,
 } from '../core/BalanceConfig';
 import type { Simulation } from '../core/Simulation';
 import {
@@ -116,7 +119,14 @@ export function Minimap({ simulation }: MinimapProps) {
       return;
     }
 
-    const fog = new MinimapFogGrid(WORLD_WIDTH, WORLD_HEIGHT);
+    const fog = new MinimapFogGrid(
+      WORLD_WIDTH,
+      WORLD_HEIGHT,
+      undefined,
+      undefined,
+      WORLD_MIN_X,
+      WORLD_MIN_Y
+    );
     fog.load();
 
     const fogWorldCanvas = buildCloudWorldCanvas();
@@ -130,8 +140,8 @@ export function Minimap({ simulation }: MinimapProps) {
       if (!fogCtx) {
         return;
       }
-      const x = worldX * FOG_CANVAS_SCALE;
-      const y = worldY * FOG_CANVAS_SCALE;
+      const x = (worldX - WORLD_MIN_X) * FOG_CANVAS_SCALE;
+      const y = (worldY - WORLD_MIN_Y) * FOG_CANVAS_SCALE;
       const r = worldRadius * FOG_CANVAS_SCALE;
 
       fogCtx.save();
@@ -236,55 +246,80 @@ export function Minimap({ simulation }: MinimapProps) {
       ctx.fillStyle = '#12110e';
       ctx.fillRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
 
-      // 1. Biome bands within world bounds
-      const worldLeft = toX(0);
-      const worldWidthPx = WORLD_WIDTH * scale;
-      for (let i = 0; i < ZONE_IDS.length; i++) {
-        const zoneId = ZONE_IDS[i];
-        const zone = ZONES[zoneId];
-        const zy = toY(zone.minY);
-        const zh = (zone.maxY - zone.minY) * scale;
+      // 1. 4-way radial biome quadrants across [-3200, +3200]
+      const cx0 = toX(0);
+      const cy0 = toY(0);
+      const xMin = toX(WORLD_MIN_X);
+      const xMax = toX(WORLD_MAX_X);
+      const yMin = toY(WORLD_MIN_Y);
+      const yMax = toY(WORLD_MAX_Y);
+
+      const drawTri = (
+        ax: number,
+        ay: number,
+        bx: number,
+        by: number,
+        zoneId: number
+      ): void => {
+        ctx.beginPath();
+        ctx.moveTo(cx0, cy0);
+        ctx.lineTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.closePath();
         ctx.fillStyle = ZONE_FILL_COLORS[zoneId];
-        ctx.fillRect(worldLeft, zy, worldWidthPx, zh);
-
-        if (!state.unlockedZones.includes(zoneId)) {
-          ctx.fillStyle = 'rgba(10, 9, 7, 0.45)';
-          ctx.fillRect(worldLeft, zy, worldWidthPx, zh);
+        ctx.fill();
+        if (!state.unlockedZones.includes(zoneId as 1 | 2 | 3 | 4)) {
+          ctx.fillStyle = 'rgba(10, 9, 7, 0.42)';
+          ctx.fill();
         }
-      }
+      };
 
-      // Subtle central dirt road
-      ctx.fillStyle = 'rgba(97, 80, 60, 0.42)';
-      ctx.fillRect(
-        toX(754),
-        toY(180),
-        (846 - 754) * scale,
-        (WORLD_HEIGHT - 360) * scale
-      );
+      drawTri(xMin, yMin, xMax, yMin, 1); // North
+      drawTri(xMax, yMin, xMax, yMax, 2); // East
+      drawTri(xMin, yMax, xMin, yMin, 3); // West
+      drawTri(xMax, yMax, xMin, yMax, 4); // South
+
+      // Mathematical dirt roads
+      const { roads } = state;
+      for (let r = 0; r < roads.length; r++) {
+        const road = roads[r];
+        if (road.points.length < 2) continue;
+        ctx.beginPath();
+        ctx.moveTo(toX(road.points[0].x), toY(road.points[0].y));
+        for (let i = 1; i < road.points.length; i++) {
+          ctx.lineTo(toX(road.points[i].x), toY(road.points[i].y));
+        }
+        ctx.strokeStyle = 'rgba(130, 108, 80, 0.72)';
+        ctx.lineWidth = Math.max(2, road.width * scale);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+      }
 
       // Thin world boundary outline
       ctx.strokeStyle = 'rgba(242, 232, 207, 0.35)';
       ctx.lineWidth = 1;
       ctx.strokeRect(
-        worldLeft,
-        toY(0),
-        worldWidthPx,
+        xMin,
+        yMin,
+        WORLD_WIDTH * scale,
         WORLD_HEIGHT * scale
       );
 
-      // 2. Gate lines
+      // 2. Directional zone gates
       const { gates } = state;
       for (let i = 0; i < gates.length; i++) {
         const gate = gates[i];
-        const gy = toY(gate.gateY);
-        ctx.beginPath();
-        ctx.moveTo(worldLeft, gy);
-        ctx.lineTo(worldLeft + worldWidthPx, gy);
-        ctx.lineWidth = gate.isUnlocked ? 1 : 1.8;
-        ctx.strokeStyle = gate.isUnlocked
-          ? 'rgba(242, 232, 207, 0.22)'
-          : 'rgba(245, 158, 11, 0.9)';
-        ctx.stroke();
+        if (gate.isUnlocked) continue;
+        const gx = toX(gate.x) - gate.width * 0.5 * scale;
+        const gy = toY(gate.y) - gate.height * 0.5 * scale;
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.92)';
+        ctx.fillRect(
+          gx,
+          gy,
+          Math.max(2, gate.width * scale),
+          Math.max(2, gate.height * scale)
+        );
       }
 
       // 3. Camp safe zone circle
@@ -303,23 +338,23 @@ export function Minimap({ simulation }: MinimapProps) {
       const { obstacles } = state;
       for (let i = 0; i < obstacles.length; i++) {
         const obs = obstacles[i];
+        const odx = obs.x - leader.x;
+        const ody = obs.y - leader.y;
+        if (odx * odx + ody * ody > (MINIMAP_VIEW_RADIUS + obs.radius + 40) ** 2) {
+          continue;
+        }
         const ox = toX(obs.x);
         const oy = toY(obs.y);
-        if (obs.shape === 'rect') {
-          const ow = (obs.width ?? 60) * scale;
-          const oh = (obs.height ?? 26) * scale;
-          ctx.fillStyle = '#57534e';
-          ctx.fillRect(ox - ow * 0.5, oy - oh * 0.5, ow, oh);
-          ctx.strokeStyle = '#a8a29e';
-          ctx.lineWidth = 0.7;
-          ctx.strokeRect(ox - ow * 0.5, oy - oh * 0.5, ow, oh);
-        } else {
-          const or = Math.max(1.8, (obs.radius ?? 28) * scale);
-          ctx.beginPath();
-          ctx.arc(ox, oy, or, 0, Math.PI * 2);
-          ctx.fillStyle = '#64748b';
-          ctx.fill();
-        }
+        const or = Math.max(1.6, obs.radius * scale);
+        ctx.beginPath();
+        ctx.arc(ox, oy, or, 0, Math.PI * 2);
+        ctx.fillStyle =
+          obs.kind === 'lake'
+            ? '#245d66'
+            : obs.kind === 'tree'
+              ? '#365433'
+              : '#64748b';
+        ctx.fill();
       }
 
       // 4. Alive enemies inside explored regions (hidden under unexplored clouds)
@@ -353,8 +388,8 @@ export function Minimap({ simulation }: MinimapProps) {
       // 5. Cloudy fog-of-war overlay positioned in world space
       ctx.drawImage(
         fogWorldCanvas,
-        MINIMAP_RADIUS - leader.x * scale,
-        MINIMAP_RADIUS - leader.y * scale,
+        MINIMAP_RADIUS + (WORLD_MIN_X - leader.x) * scale,
+        MINIMAP_RADIUS + (WORLD_MIN_Y - leader.y) * scale,
         WORLD_WIDTH * scale,
         WORLD_HEIGHT * scale
       );

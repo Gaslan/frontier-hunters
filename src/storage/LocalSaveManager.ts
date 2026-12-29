@@ -239,6 +239,10 @@ function parseSaveData(raw: unknown): SaveData | null {
     }
   }
 
+  const rawFog = raw['fogOfWarBase64'];
+  const fogOfWarBase64 =
+    typeof rawFog === 'string' && rawFog.length > 0 ? rawFog : undefined;
+
   return {
     version: Math.min(Math.floor(version), SAVE_VERSION),
     bank,
@@ -251,6 +255,7 @@ function parseSaveData(raw: unknown): SaveData | null {
     unlockedWeapons,
     ...(unitCompanions !== undefined ? { unitCompanions } : {}),
     ...(unitLoadouts !== undefined ? { unitLoadouts } : {}),
+    ...(fogOfWarBase64 !== undefined ? { fogOfWarBase64 } : {}),
   };
 }
 

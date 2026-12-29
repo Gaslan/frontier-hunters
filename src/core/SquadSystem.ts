@@ -6,17 +6,18 @@ import {
   SQUAD_FORMATION_ANGLE_LERP,
   SQUAD_MEMBERS,
   SQUAD_PASSIVE_MAX_HP_BONUS,
+  SQUAD_RECOVERY_DISTANCE,
   SQUAD_RESPAWN_DELAY,
   SQUAD_SEPARATION_RADIUS,
   SQUAD_SEPARATION_STRENGTH,
   UNIT_BODY_RADIUS,
 } from './BalanceConfig';
-import { resolveCircleAgainstObstacles } from './ObstacleSystem';
 import type {
   FormationSlot,
   GameState,
   HumanUnitState,
   LeaderState,
+  MovementResolution,
   SquadMemberId,
   Vec2,
 } from './types';
@@ -25,9 +26,20 @@ const TIMER_EPSILON = 1e-9;
 const MOVE_EPSILON_SQ = 25;
 const DIST_EPSILON = 1e-4;
 const FALLBACK_SEPARATION_ANGLE_STEP = 1.7;
+const RECOVERY_ANGLES: readonly number[] = [
+  0,
+  0.55,
+  -0.55,
+  1.1,
+  -1.1,
+  1.65,
+  -1.65,
+  Math.PI,
+];
 
-// Module-level reusable scratch vector to avoid allocations in the hot update loop.
+// Module-level reusable scratch objects to avoid allocations in the hot update loop.
 const targetPosScratch: Vec2 = { x: 0, y: 0 };
+const squadMoveScratch: MovementResolution = { x: 0, y: 0, collided: false };
 
 function clamp(value: number, min: number, max: number): number {
   if (value < min) return min;
@@ -51,8 +63,10 @@ export function computeFormationTarget(
   leaderY: number,
   formationAngle: number,
   slot: FormationSlot,
-  worldWidth: number,
-  worldHeight: number,
+  worldMinX: number,
+  worldMaxX: number,
+  worldMinY: number,
+  worldMaxY: number,
   out: Vec2
 ): void {
   const cos = Math.cos(formationAngle);
@@ -60,13 +74,13 @@ export function computeFormationTarget(
   const offset = FORMATION_OFFSETS[slot];
   out.x = clamp(
     leaderX + cos * offset.forward - sin * offset.side,
-    0,
-    worldWidth
+    worldMinX,
+    worldMaxX
   );
   out.y = clamp(
     leaderY + sin * offset.forward + cos * offset.side,
-    0,
-    worldHeight
+    worldMinY,
+    worldMaxY
   );
 }
 
@@ -80,8 +94,10 @@ export function createSquadMemberState(
   memberId: SquadMemberId,
   leader: Readonly<LeaderState>,
   formationAngle: number,
-  worldWidth: number,
-  worldHeight: number,
+  worldMinX: number,
+  worldMaxX: number,
+  worldMinY: number,
+  worldMaxY: number,
   maxHpMultiplier = 1
 ): HumanUnitState {
   const cfg = SQUAD_MEMBERS[memberId];
@@ -91,8 +107,10 @@ export function createSquadMemberState(
     leader.y,
     formationAngle,
     cfg.formationSlot,
-    worldWidth,
-    worldHeight,
+    worldMinX,
+    worldMaxX,
+    worldMinY,
+    worldMaxY,
     initialPos
   );
   const maxHp = Math.round(cfg.maxHp * maxHpMultiplier);
@@ -122,8 +140,40 @@ export function createSquadMemberState(
   };
 }
 
+function findSafeRecoveryPoint(
+  state: Readonly<GameState>,
+  out: Vec2
+): void {
+  const { leader, worldMap, gates } = state;
+  const backAngle = leader.facingAngle + Math.PI;
+  const recoverRadius = SQUAD_SEPARATION_RADIUS + 20;
+
+  for (let i = 0; i < RECOVERY_ANGLES.length; i++) {
+    const a = backAngle + RECOVERY_ANGLES[i];
+    const cx = leader.x + Math.cos(a) * recoverRadius;
+    const cy = leader.y + Math.sin(a) * recoverRadius;
+    if (!worldMap.isPointBlocked(cx, cy, UNIT_BODY_RADIUS, false, gates)) {
+      out.x = cx;
+      out.y = cy;
+      return;
+    }
+  }
+
+  out.x = leader.x;
+  out.y = leader.y;
+}
+
 export function updateSquad(state: GameState, dt: number): void {
-  const { leader, squadMembers, worldWidth, worldHeight } = state;
+  const {
+    leader,
+    squadMembers,
+    worldMinX,
+    worldMaxX,
+    worldMinY,
+    worldMaxY,
+    worldMap,
+    gates,
+  } = state;
 
   // Smoothly turn the formation orientation so 180-degree turns do not whip units harshly.
   const angleAlpha = 1 - Math.exp(-SQUAD_FORMATION_ANGLE_LERP * dt);
@@ -137,6 +187,7 @@ export function updateSquad(state: GameState, dt: number): void {
   }
 
   const followAlpha = 1 - Math.exp(-SQUAD_FOLLOW_LERP_SPEED * dt);
+  const recoveryDistSq = SQUAD_RECOVERY_DISTANCE * SQUAD_RECOVERY_DISTANCE;
 
   for (let i = 0; i < squadMembers.length; i++) {
     const member = squadMembers[i];
@@ -161,14 +212,24 @@ export function updateSquad(state: GameState, dt: number): void {
             leader.y,
             state.formationAngle,
             cfg.formationSlot,
-            worldWidth,
-            worldHeight,
+            worldMinX,
+            worldMaxX,
+            worldMinY,
+            worldMaxY,
             targetPosScratch
+          );
+          worldMap.resolveMovement(
+            targetPosScratch.x,
+            targetPosScratch.y,
+            UNIT_BODY_RADIUS,
+            false,
+            gates,
+            squadMoveScratch
           );
           member.respawnTimer = 0;
           member.hp = member.maxHp;
-          member.x = targetPosScratch.x;
-          member.y = targetPosScratch.y;
+          member.x = squadMoveScratch.x;
+          member.y = squadMoveScratch.y;
           member.facingAngle = leader.facingAngle;
         }
       }
@@ -180,13 +241,28 @@ export function updateSquad(state: GameState, dt: number): void {
       member.hp = Math.min(member.maxHp, member.hp + SQUAD_CAMP_HEAL_PER_SEC * dt);
     }
 
+    // Soft recovery if a squad member got stuck behind a rock wall far from the leader.
+    const ldx = member.x - leader.x;
+    const ldy = member.y - leader.y;
+    if (ldx * ldx + ldy * ldy > recoveryDistSq) {
+      findSafeRecoveryPoint(state, targetPosScratch);
+      member.x = targetPosScratch.x;
+      member.y = targetPosScratch.y;
+      member.vx = 0;
+      member.vy = 0;
+      member.facingAngle = leader.facingAngle;
+      continue;
+    }
+
     computeFormationTarget(
       leader.x,
       leader.y,
       state.formationAngle,
       cfg.formationSlot,
-      worldWidth,
-      worldHeight,
+      worldMinX,
+      worldMaxX,
+      worldMinY,
+      worldMaxY,
       targetPosScratch
     );
 
@@ -204,15 +280,16 @@ export function updateSquad(state: GameState, dt: number): void {
 
     const prevX = member.x;
     const prevY = member.y;
-    member.x = clamp(member.x + stepX, 0, worldWidth);
-    member.y = clamp(member.y + stepY, 0, worldHeight);
-    resolveCircleAgainstObstacles(
-      member,
+    worldMap.resolveMovement(
+      member.x + stepX,
+      member.y + stepY,
       UNIT_BODY_RADIUS,
-      state.obstacles,
-      worldWidth,
-      worldHeight
+      false,
+      gates,
+      squadMoveScratch
     );
+    member.x = squadMoveScratch.x;
+    member.y = squadMoveScratch.y;
 
     member.vx = (member.x - prevX) / dt;
     member.vy = (member.y - prevY) / dt;
@@ -254,8 +331,8 @@ export function updateSquad(state: GameState, dt: number): void {
         ny = dy / dist;
       }
       const push = Math.min(minDist - dist, maxPush);
-      member.x = clamp(member.x + nx * push, 0, worldWidth);
-      member.y = clamp(member.y + ny * push, 0, worldHeight);
+      member.x = clamp(member.x + nx * push, worldMinX, worldMaxX);
+      member.y = clamp(member.y + ny * push, worldMinY, worldMaxY);
     }
   }
 
@@ -288,10 +365,10 @@ export function updateSquad(state: GameState, dt: number): void {
           ny = dy / dist;
         }
         const halfPush = 0.5 * Math.min(minDist - dist, maxPush);
-        a.x = clamp(a.x - nx * halfPush, 0, worldWidth);
-        a.y = clamp(a.y - ny * halfPush, 0, worldHeight);
-        b.x = clamp(b.x + nx * halfPush, 0, worldWidth);
-        b.y = clamp(b.y + ny * halfPush, 0, worldHeight);
+        a.x = clamp(a.x - nx * halfPush, worldMinX, worldMaxX);
+        a.y = clamp(a.y - ny * halfPush, worldMinY, worldMaxY);
+        b.x = clamp(b.x + nx * halfPush, worldMinX, worldMaxX);
+        b.y = clamp(b.y + ny * halfPush, worldMinY, worldMaxY);
       }
     }
   }
@@ -301,12 +378,15 @@ export function updateSquad(state: GameState, dt: number): void {
     if (member.hp <= 0 || member.respawnTimer > 0) {
       continue;
     }
-    resolveCircleAgainstObstacles(
-      member,
+    worldMap.resolveMovement(
+      member.x,
+      member.y,
       UNIT_BODY_RADIUS,
-      state.obstacles,
-      worldWidth,
-      worldHeight
+      false,
+      gates,
+      squadMoveScratch
     );
+    member.x = squadMoveScratch.x;
+    member.y = squadMoveScratch.y;
   }
 }

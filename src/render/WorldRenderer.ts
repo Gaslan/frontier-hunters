@@ -1,7 +1,8 @@
-import { Container, Graphics, Text, TextStyle } from 'pixi.js';
+import { CanvasSource, Container, Graphics, Sprite, Text, TextStyle, Texture } from 'pixi.js';
 import {
   ARROW_VFX_DURATION,
   CAMERA_LERP_SPEED,
+  CHUNK_SIZE,
   COMPANIONS,
   ENEMIES,
   HIT_FLASH_DURATION,
@@ -11,10 +12,10 @@ import {
   LEADER_RESPAWN_PAN_DURATION,
   WEAPONS,
   ZONES,
-  ZONE_IDS,
 } from '../core/BalanceConfig';
 import type { EventBus } from '../core/EventBus';
-import { isPointNearObstacle } from '../core/ObstacleSystem';
+import type { FogOfWar } from '../core/FogOfWar';
+import { getZoneIdAt } from '../core/WorldMap';
 import type {
   BossSlamEvent,
   CampDeliveredEvent,
@@ -38,7 +39,6 @@ import type {
 } from '../core/types';
 import {
   createAnvilStationProp,
-  createBiomeLandmarkProp,
   createCampfireProp,
   createCompanionVisual,
   createEnemyVisual,
@@ -76,6 +76,12 @@ const CAMP_RING_COLOR = 0xc88b47;
 const TELEGRAPH_RING_COLOR = 0xef4444;
 const TELEGRAPH_FILL_COLOR = 0xdc2626;
 const RETURN_ARROW_ORBIT_RADIUS = 46;
+const WAYPOINT_ARROW_ORBIT_RADIUS = 56;
+const WAYPOINT_OFFSCREEN_MARGIN = 36;
+const FOG_UNEXPLORED_R = 14;
+const FOG_UNEXPLORED_G = 18;
+const FOG_UNEXPLORED_B = 22;
+const FOG_UNEXPLORED_A = 224; // ~0.88 opacity
 const LEADER_HP_BAR_OFFSET_Y = -37;
 const HIT_SQUASH_DURATION = 0.14;
 const BLEED_TICK_DISPLAY_INTERVAL = 0.5;
@@ -185,6 +191,7 @@ function seededRandom(seed: number): () => number {
 export class WorldRenderer {
   private readonly worldContainer = new Container();
   private readonly groundGraphics = new Graphics();
+  private readonly waterLayer = new Container();
   private readonly campGraphics = new Graphics();
   private readonly gatesLayer = new Container();
   private readonly telegraphLayer = new Container();
@@ -192,12 +199,31 @@ export class WorldRenderer {
   private readonly worldEntityLayer = new Container();
   private readonly atmosphereLayer = new Container();
   private readonly returnArrow: Graphics;
+  private readonly fogOfWar: FogOfWar;
+  private readonly fogCanvas: HTMLCanvasElement;
+  private readonly fogCtx: CanvasRenderingContext2D | null;
+  private readonly fogImageData: ImageData | null;
+  private readonly fogSource: CanvasSource;
+  private readonly fogTexture: Texture;
+  private readonly fogSprite: Sprite;
+  private readonly waypointMarker = new Container();
+  private readonly waypointRing = new Graphics();
+  private readonly waypointDiamond = new Graphics();
+  private readonly waypointArrow = new Graphics();
+  private lastFogVersion = -1;
 
   private readonly vfxManager = new VfxManager();
   private readonly cameraFeedback = new CameraFeedback();
   private readonly campfireProp: CampfirePropVisual;
   private readonly campfireSparks: CampfireSparkSlot[] = [];
   private readonly atmosphereParticles: AtmosphereParticleSlot[] = [];
+  private readonly obstacleChunks = new Map<number, Container[]>();
+  private lastCullMinCx = 9999;
+  private lastCullMaxCx = -9999;
+  private lastCullMinCy = 9999;
+  private lastCullMaxCy = -9999;
+  private currentViewportW = 540;
+  private currentViewportH = 960;
 
   private readonly gateEntries = new Map<ZoneId, GateVisualEntry>();
   private readonly unitEntries = new Map<string, HumanUnitVisualEntry>();
@@ -237,18 +263,38 @@ export class WorldRenderer {
   constructor(
     stage: Container,
     initialState: Readonly<GameState>,
-    events: EventBus<CoreEventMap>
+    events: EventBus<CoreEventMap>,
+    fogOfWar: FogOfWar
   ) {
     this.latestState = initialState;
+    this.fogOfWar = fogOfWar;
     this.campCenterX = initialState.campCenter.x;
     this.campCenterY = initialState.campCenter.y;
     this.worldEntityLayer.sortableChildren = true;
+
+    this.fogCanvas = document.createElement('canvas');
+    this.fogCanvas.width = fogOfWar.gridSize;
+    this.fogCanvas.height = fogOfWar.gridSize;
+    this.fogCtx = this.fogCanvas.getContext('2d');
+    this.fogImageData = this.fogCtx
+      ? this.fogCtx.createImageData(fogOfWar.gridSize, fogOfWar.gridSize)
+      : null;
+    this.fogSource = new CanvasSource({
+      resource: this.fogCanvas,
+      scaleMode: 'linear',
+    });
+    this.fogTexture = new Texture({ source: this.fogSource });
+    this.fogSprite = new Sprite(this.fogTexture);
+    this.fogSprite.position.set(initialState.worldMinX, initialState.worldMinY);
+    this.fogSprite.width = initialState.worldWidth;
+    this.fogSprite.height = initialState.worldHeight;
+
+    this.buildWaypointVisuals();
 
     this.buildGround(initialState);
     this.buildCamp(initialState);
     this.campfireProp = this.buildCampStations(initialState);
     this.buildObstacles(initialState);
-    this.buildBiomeLandmarks(initialState);
     this.buildGates(initialState);
     this.buildAtmospherePool();
     this.telegraphLayer.addChild(this.telegraphGraphics);
@@ -261,16 +307,21 @@ export class WorldRenderer {
     this.syncCompanions(initialState.companions, initialState.time);
     this.syncUnits(initialState.leader, initialState.squadMembers, 0);
     this.syncLootDrops(initialState.lootDrops);
+    this.syncFogTexture(initialState);
 
     this.worldContainer.addChild(
       this.groundGraphics,
+      this.waterLayer,
       this.campGraphics,
       this.gatesLayer,
       this.telegraphLayer,
       this.worldEntityLayer,
       this.returnArrow,
       this.vfxManager.layer,
-      this.atmosphereLayer
+      this.atmosphereLayer,
+      this.fogSprite,
+      this.waypointMarker,
+      this.waypointArrow
     );
     stage.addChild(this.worldContainer);
 
@@ -310,6 +361,98 @@ export class WorldRenderer {
         this.onUnitLoadoutChanged(event);
       })
     );
+  }
+
+  private buildWaypointVisuals(): void {
+    this.waypointRing.circle(0, 0, 26).stroke({ width: 3, color: 0x38bdf8, alpha: 0.9 });
+    this.waypointRing.circle(0, 0, 14).stroke({ width: 2, color: 0xfde68a, alpha: 0.85 });
+
+    this.waypointDiamond
+      .poly([0, -10, 8, 0, 0, 10, -8, 0])
+      .fill({ color: 0xfde68a, alpha: 0.95 })
+      .stroke({ width: 2, color: 0x0ea5e9, alpha: 1 });
+
+    this.waypointMarker.addChild(this.waypointRing, this.waypointDiamond);
+    this.waypointMarker.visible = false;
+
+    // Distinct turquoise/gold chevron arrow (different shape & hue from orange camp returnArrow)
+    this.waypointArrow
+      .poly([12, 0, -5, -7, -1, 0, -5, 7])
+      .fill({ color: 0x38bdf8, alpha: 0.95 })
+      .stroke({ width: 1.5, color: 0x0c4a6e, alpha: 0.95 });
+    this.waypointArrow
+      .poly([5, 0, -10, -6, -6, 0, -10, 6])
+      .fill({ color: 0xfde68a, alpha: 0.85 });
+    this.waypointArrow.visible = false;
+  }
+
+  private syncFogTexture(state: Readonly<GameState>): void {
+    if (state.fogVersion === this.lastFogVersion) {
+      return;
+    }
+    this.lastFogVersion = state.fogVersion;
+
+    if (!this.fogCtx || !this.fogImageData) {
+      return;
+    }
+
+    const grid = this.fogOfWar.getGrid();
+    const pixels = this.fogImageData.data;
+    const len = grid.length;
+    for (let i = 0; i < len; i++) {
+      const p = i << 2;
+      if (grid[i] === 1) {
+        pixels[p] = 0;
+        pixels[p + 1] = 0;
+        pixels[p + 2] = 0;
+        pixels[p + 3] = 0;
+      } else {
+        pixels[p] = FOG_UNEXPLORED_R;
+        pixels[p + 1] = FOG_UNEXPLORED_G;
+        pixels[p + 2] = FOG_UNEXPLORED_B;
+        pixels[p + 3] = FOG_UNEXPLORED_A;
+      }
+    }
+
+    this.fogCtx.putImageData(this.fogImageData, 0, 0);
+    this.fogSource.update();
+  }
+
+  private syncWaypointVisuals(
+    state: Readonly<GameState>,
+    viewportWidth: number,
+    viewportHeight: number
+  ): void {
+    const wp = state.waypoint;
+    if (!wp) {
+      this.waypointMarker.visible = false;
+      this.waypointArrow.visible = false;
+      return;
+    }
+
+    const pulse = 1 + Math.sin(this.visualTime * 4.2) * 0.14;
+    this.waypointMarker.visible = true;
+    this.waypointMarker.position.set(wp.x, wp.y);
+    this.waypointRing.scale.set(pulse);
+    this.waypointDiamond.y = -4 + Math.sin(this.visualTime * 5.0) * 3;
+
+    const leader = state.leader;
+    const leaderDefeatedState = leader.hp <= 0 || leader.respawnTimer > 0;
+    const offscreen =
+      Math.abs(wp.x - this.camX) > viewportWidth * 0.5 - WAYPOINT_OFFSCREEN_MARGIN ||
+      Math.abs(wp.y - this.camY) > viewportHeight * 0.5 - WAYPOINT_OFFSCREEN_MARGIN;
+
+    const showArrow = offscreen && !leaderDefeatedState;
+    this.waypointArrow.visible = showArrow;
+    if (showArrow) {
+      const angle = Math.atan2(wp.y - leader.y, wp.x - leader.x);
+      this.waypointArrow.position.set(
+        leader.x + Math.cos(angle) * WAYPOINT_ARROW_ORBIT_RADIUS,
+        leader.y + Math.sin(angle) * WAYPOINT_ARROW_ORBIT_RADIUS
+      );
+      this.waypointArrow.rotation = angle;
+      this.waypointArrow.scale.set(1 + Math.sin(this.visualTime * 5.5) * 0.08);
+    }
   }
 
   public setEffectsQuality(quality: EffectsQuality): void {
@@ -687,207 +830,114 @@ export class WorldRenderer {
 
   private buildGround(state: Readonly<GameState>): void {
     const g = this.groundGraphics;
-    const { worldWidth, worldHeight, gates } = state;
+    const { worldMinX, worldMaxX, worldMinY, worldMaxY, worldWidth, worldHeight, roads } =
+      state;
 
-    g.rect(-24, -24, worldWidth + 48, worldHeight + 48).fill(
+    // Outer void margin
+    g.rect(worldMinX - 120, worldMinY - 120, worldWidth + 240, worldHeight + 240).fill(
       WORLD_BORDER_OUTER_COLOR
     );
 
-    for (let i = 0; i < ZONE_IDS.length; i++) {
-      const zone = ZONES[ZONE_IDS[i]];
-      g.rect(0, zone.minY, worldWidth, zone.maxY - zone.minY).fill(
-        zone.groundColor
-      );
-      if (zone.minY > 0) {
-        g.rect(0, zone.minY - 24, worldWidth, 48).fill({
-          color: 0x26231d,
-          alpha: 0.3,
-        });
+    // 4 radial biome quadrants meeting at Ana Kamp (0, 0)
+    // Zone 1 — North (Sınır Ormanı)
+    g.poly([0, 0, worldMinX, worldMinY, worldMaxX, worldMinY]).fill(ZONES[1].groundColor);
+    // Zone 2 — East (Eski Taş Ocağı)
+    g.poly([0, 0, worldMaxX, worldMinY, worldMaxX, worldMaxY]).fill(ZONES[2].groundColor);
+    // Zone 3 — West (Göl Kıyısı & Bataklık)
+    g.poly([0, 0, worldMinX, worldMaxY, worldMinX, worldMinY]).fill(ZONES[3].groundColor);
+    // Zone 4 — South (Kızıl Kanyon & Karlı Zirve)
+    g.poly([0, 0, worldMaxX, worldMaxY, worldMinX, worldMaxY]).fill(ZONES[4].groundColor);
+
+    // Subtle snow dusting in deep south end of Zone 4
+    g.poly([
+      0, 1750,
+      worldMaxX, 2400,
+      worldMaxX, worldMaxY,
+      worldMinX, worldMaxY,
+      worldMinX, 2400,
+    ]).fill({ color: 0x9aa8b3, alpha: 0.36 });
+
+    // Subtle biome diagonal transition wash
+    g.moveTo(worldMinX, worldMinY)
+      .lineTo(worldMaxX, worldMaxY)
+      .moveTo(worldMaxX, worldMinY)
+      .lineTo(worldMinX, worldMaxY)
+      .stroke({ width: 120, color: 0x221f1a, alpha: 0.25 });
+
+    // Subtle spatial reference grid
+    for (let x = worldMinX + GRID_SIZE * 2; x < worldMaxX; x += GRID_SIZE * 2) {
+      g.moveTo(x, worldMinY).lineTo(x, worldMaxY);
+    }
+    for (let y = worldMinY + GRID_SIZE * 2; y < worldMaxY; y += GRID_SIZE * 2) {
+      g.moveTo(worldMinX, y).lineTo(worldMaxX, y);
+    }
+    g.stroke({ width: 1, color: WORLD_GRID_COLOR, alpha: 0.08 });
+
+    // 4 mathematical dirt roads from Ana Kamp to each biome boss arena
+    for (let r = 0; r < roads.length; r++) {
+      const road = roads[r];
+      const pts = road.points;
+      if (pts.length < 2) {
+        continue;
       }
+
+      // Outer worn shoulder
+      g.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        g.lineTo(pts[i].x, pts[i].y);
+      }
+      g.stroke({
+        width: road.width,
+        color: 0x4b3d2d,
+        alpha: 0.56,
+        cap: 'round',
+        join: 'round',
+      });
+
+      // Inner packed dirt center
+      g.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        g.lineTo(pts[i].x, pts[i].y);
+      }
+      g.stroke({
+        width: road.width * 0.72,
+        color: 0x6c5942,
+        alpha: 0.72,
+        cap: 'round',
+        join: 'round',
+      });
     }
 
-    for (let x = GRID_SIZE; x < worldWidth; x += GRID_SIZE) {
-      g.moveTo(x, 0).lineTo(x, worldHeight);
-    }
-    for (let y = GRID_SIZE; y < worldHeight; y += GRID_SIZE) {
-      g.moveTo(0, y).lineTo(worldWidth, y);
-    }
-    g.stroke({ width: 1, color: WORLD_GRID_COLOR, alpha: 0.12 });
-
-    // Central north-south worn dirt trail with subtle edge wear & cobblestone pebbles
-    g.rect(state.campCenter.x - 46, 180, 92, worldHeight - 360).fill({
-      color: 0x4b3d2d,
-      alpha: 0.22,
-    });
-    g.rect(state.campCenter.x - 30, 180, 60, worldHeight - 360).fill({
-      color: 0x61503c,
-      alpha: 0.26,
-    });
-
-    // Branching curved side dirt paths leading east/west into each biome clearing
-    const sideBranchYs = [4210, 3980, 3140, 2940, 1940, 1740, 740, 540];
-    for (let b = 0; b < sideBranchYs.length; b++) {
-      const by = sideBranchYs[b];
-      const curveOffset = b % 2 === 0 ? -18 : 18;
-      g.moveTo(state.campCenter.x - 32, by)
-        .quadraticCurveTo(state.campCenter.x - 240, by + curveOffset, 210, by - curveOffset * 0.5)
-        .moveTo(state.campCenter.x + 32, by)
-        .quadraticCurveTo(state.campCenter.x + 240, by - curveOffset, worldWidth - 210, by + curveOffset * 0.5)
-        .stroke({ width: 34, color: 0x4b3d2d, alpha: 0.16, cap: 'round' });
-      g.moveTo(state.campCenter.x - 32, by)
-        .quadraticCurveTo(state.campCenter.x - 240, by + curveOffset, 210, by - curveOffset * 0.5)
-        .moveTo(state.campCenter.x + 32, by)
-        .quadraticCurveTo(state.campCenter.x + 240, by - curveOffset, worldWidth - 210, by + curveOffset * 0.5)
-        .stroke({ width: 18, color: 0x61503c, alpha: 0.2, cap: 'round' });
-    }
-
+    // Subtle pebbles scattered along the 4 roads
     const roadRand = seededRandom(112233);
-    for (let y = 220; y < worldHeight - 200; y += 64) {
-      for (let s = 0; s < 3; s++) {
-        const px = state.campCenter.x + (roadRand() - 0.5) * 76;
-        const py = y + (roadRand() - 0.5) * 44;
-        g.ellipse(px, py, 3 + roadRand() * 4.5, 2 + roadRand() * 2.5).fill({
-          color: 0x7c6a53,
-          alpha: 0.26,
-        });
-      }
-    }
-
-    const rand = seededRandom(20261228);
-    const campX = state.campCenter.x;
-    const campY = state.campCenter.y;
-    const campKeepoutSq = (state.campRadius + 30) * (state.campRadius + 30);
-
-    const isNearGate = (py: number): boolean => {
-      for (let k = 0; k < gates.length; k++) {
-        if (Math.abs(py - gates[k].gateY) < 90) {
-          return true;
-        }
-      }
-      return false;
-    };
-
-    // Ground-level biome details (flat puddles, lush grass tufts, wildflowers, stones, snowdrifts, cracks)
-    for (let z = 0; z < ZONE_IDS.length; z++) {
-      const zone = ZONES[ZONE_IDS[z]];
-      const count = 180;
-
-      for (let i = 0; i < count; i++) {
-        const px = 40 + rand() * (worldWidth - 80);
-        const py = zone.minY + 40 + rand() * (zone.maxY - zone.minY - 80);
-        const dx = px - campX;
-        const dy = py - campY;
-        if (
-          dx * dx + dy * dy < campKeepoutSq ||
-          isNearGate(py) ||
-          isPointNearObstacle(px, py, state.obstacles, 10)
-        ) {
-          continue;
-        }
-        if (Math.abs(px - campX) < 70 && rand() < 0.78) {
-          continue;
-        }
-
-        if (zone.id === 1) {
-          if (i % 5 === 0) {
-            // Subtle shaded moss patch
-            g.ellipse(px, py, 14 + rand() * 14, 7 + rand() * 6).fill({
-              color: zone.accentColor,
+    for (let r = 0; r < roads.length; r++) {
+      const road = roads[r];
+      const pts = road.points;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const steps = 6;
+        for (let s = 1; s < steps; s++) {
+          const t = s / steps;
+          const bx = a.x + (b.x - a.x) * t;
+          const by = a.y + (b.y - a.y) * t;
+          for (let p = 0; p < 2; p++) {
+            const px = bx + (roadRand() - 0.5) * road.width * 0.7;
+            const py = by + (roadRand() - 0.5) * road.width * 0.7;
+            g.ellipse(px, py, 2.5 + roadRand() * 3.5, 1.8 + roadRand() * 2).fill({
+              color: 0x8b775e,
               alpha: 0.34,
             });
-          } else if (i % 7 === 0) {
-            // Tiny wildflower cluster
-            const petalColor = i % 14 === 0 ? 0xfde68a : 0xf1f5f9;
-            g.circle(px - 4, py, 1.8).fill({ color: petalColor, alpha: 0.85 });
-            g.circle(px + 3, py - 2, 1.6).fill({ color: petalColor, alpha: 0.8 });
-            g.circle(px + 1, py + 3, 1.4).fill({ color: 0xfca5a5, alpha: 0.75 });
-          } else if (i % 3 === 0) {
-            g.circle(px, py, 2.5 + rand() * 3.5).fill({
-              color: 0x5d5b4d,
-              alpha: 0.56,
-            });
-          } else {
-            const h = 6 + rand() * 6;
-            g.moveTo(px - 3.5, py)
-              .lineTo(px - 5.5, py - h)
-              .moveTo(px, py)
-              .lineTo(px + 1, py - h * 1.15)
-              .moveTo(px + 3.5, py)
-              .lineTo(px + 5.5, py - h * 0.92)
-              .stroke({ width: 1.5, color: 0x566b3d, alpha: 0.54 });
-          }
-        } else if (zone.id === 2) {
-          if (i % 3 === 0) {
-            const rx = 20 + rand() * 30;
-            const ry = 10 + rand() * 14;
-            g.ellipse(px, py, rx, ry)
-              .fill({ color: zone.accentColor, alpha: 0.68 })
-              .stroke({ width: 1.5, color: 0x3b4d4a, alpha: 0.48 });
-            g.ellipse(px - rx * 0.25, py - ry * 0.2, rx * 0.35, ry * 0.25).fill({
-              color: 0x607d79,
-              alpha: 0.22,
-            });
-            if (i % 6 === 0) {
-              g.circle(px + rx * 0.2, py + ry * 0.1, 3.6).fill({ color: 0x4b6e4b, alpha: 0.78 });
-            }
-          } else {
-            const h = 8 + rand() * 6;
-            g.moveTo(px - 2, py)
-              .lineTo(px - 4, py - h)
-              .moveTo(px + 2, py)
-              .lineTo(px + 4, py - h * 0.9)
-              .stroke({ width: 1.5, color: 0x50614c, alpha: 0.58 });
-          }
-        } else if (zone.id === 3) {
-          if (i % 3 === 0) {
-            const rx = 7 + rand() * 11;
-            const ry = 5 + rand() * 7;
-            g.ellipse(px + 2, py + 3, rx, ry).fill({
-              color: 0x241913,
-              alpha: 0.28,
-            });
-            g.ellipse(px, py, rx, ry)
-              .fill({ color: zone.accentColor, alpha: 0.7 })
-              .stroke({ width: 1.2, color: 0x3d281d, alpha: 0.6 });
-          } else if (i % 5 === 0) {
-            // Dry canyon scrub tuft
-            g.moveTo(px, py).lineTo(px - 5, py - 7).moveTo(px, py).lineTo(px + 5, py - 6).stroke({
-              width: 1.6,
-              color: 0x6b6a44,
-              alpha: 0.62,
-              cap: 'round',
-            });
-          } else {
-            const len = 14 + rand() * 18;
-            g.moveTo(px, py)
-              .lineTo(px + len * 0.6, py + 5)
-              .lineTo(px + len, py - 2)
-              .stroke({ width: 1.4, color: 0x312018, alpha: 0.46 });
-          }
-        } else {
-          if (i % 2 === 0) {
-            g.ellipse(px, py, 20 + rand() * 26, 9 + rand() * 11).fill({
-              color: 0xe2e8f0,
-              alpha: 0.38,
-            });
-          } else if (i % 5 === 0) {
-            g.poly([px - 4, py, px, py - 6, px + 4, py, px, py + 2]).fill({
-              color: 0xbae6fd,
-              alpha: 0.45,
-            });
-          } else {
-            g.circle(px, py, 3.5 + rand() * 4.5)
-              .fill({ color: 0x5c6873, alpha: 0.6 })
-              .stroke({ width: 1, color: 0x333c45, alpha: 0.48 });
           }
         }
       }
     }
 
-    g.rect(0, 0, worldWidth, worldHeight).stroke({
-      width: 6,
+    // World border outline
+    g.rect(worldMinX, worldMinY, worldWidth, worldHeight).stroke({
+      width: 10,
       color: WORLD_BORDER_INNER_COLOR,
-      alpha: 0.9,
+      alpha: 0.92,
     });
   }
 
@@ -950,76 +1000,68 @@ export class WorldRenderer {
     return campfire;
   }
 
+  private obstacleChunkKey(cx: number, cy: number): number {
+    return (cx + 16) * 64 + (cy + 16);
+  }
+
   private buildObstacles(state: Readonly<GameState>): void {
     const { obstacles } = state;
+    this.obstacleChunks.clear();
+
     for (let i = 0; i < obstacles.length; i++) {
       const obs = obstacles[i];
-      const visual = createObstacleVisual(obs);
+      const zoneId = getZoneIdAt(obs.x, obs.y);
+      const visual = createObstacleVisual(obs, zoneId);
       visual.position.set(obs.x, obs.y);
-      visual.zIndex =
-        obs.y +
-        (obs.shape === 'rect'
-          ? (obs.height ?? 26) * 0.42
-          : (obs.radius ?? 28) * 0.42);
-      this.worldEntityLayer.addChild(visual);
+      visual.visible = false;
+
+      if (obs.kind === 'lake') {
+        this.waterLayer.addChild(visual);
+      } else {
+        visual.zIndex = obs.y + obs.radius * 0.38;
+        this.worldEntityLayer.addChild(visual);
+      }
+
+      const cx = Math.floor(obs.x / CHUNK_SIZE);
+      const cy = Math.floor(obs.y / CHUNK_SIZE);
+      const key = this.obstacleChunkKey(cx, cy);
+      let bucket = this.obstacleChunks.get(key);
+      if (!bucket) {
+        bucket = [];
+        this.obstacleChunks.set(key, bucket);
+      }
+      bucket.push(visual);
     }
   }
 
-  private buildBiomeLandmarks(state: Readonly<GameState>): void {
-    const { worldWidth, gates, campCenter, campRadius, obstacles, enemies } = state;
-    const rand = seededRandom(884217);
-    const keepoutSq = (campRadius + 58) * (campRadius + 58);
+  private updateObstacleCulling(viewportWidth: number, viewportHeight: number): void {
+    const margin = 220;
+    const minCx = Math.floor((this.camX - viewportWidth * 0.5 - margin) / CHUNK_SIZE);
+    const maxCx = Math.floor((this.camX + viewportWidth * 0.5 + margin) / CHUNK_SIZE);
+    const minCy = Math.floor((this.camY - viewportHeight * 0.5 - margin) / CHUNK_SIZE);
+    const maxCy = Math.floor((this.camY + viewportHeight * 0.5 + margin) / CHUNK_SIZE);
 
-    const isNearGate = (py: number): boolean => {
-      for (let k = 0; k < gates.length; k++) {
-        if (Math.abs(py - gates[k].gateY) < 110) {
-          return true;
-        }
-      }
-      return false;
-    };
+    if (
+      minCx === this.lastCullMinCx &&
+      maxCx === this.lastCullMaxCx &&
+      minCy === this.lastCullMinCy &&
+      maxCy === this.lastCullMaxCy
+    ) {
+      return;
+    }
 
-    const isNearEnemySpawn = (px: number, py: number): boolean => {
-      for (let e = 0; e < enemies.length; e++) {
-        const dx = px - enemies[e].spawnX;
-        const dy = py - enemies[e].spawnY;
-        const minR = enemies[e].radius + 32;
-        if (dx * dx + dy * dy < minR * minR) {
-          return true;
-        }
-      }
-      return false;
-    };
+    this.lastCullMinCx = minCx;
+    this.lastCullMaxCx = maxCx;
+    this.lastCullMinCy = minCy;
+    this.lastCullMaxCy = maxCy;
 
-    for (let z = 0; z < ZONE_IDS.length; z++) {
-      const zone = ZONES[ZONE_IDS[z]];
-      const targetCount = 24;
-      let placed = 0;
-      let attempts = 0;
-
-      while (placed < targetCount && attempts < 180) {
-        attempts++;
-        const side = placed % 2 === 0 ? -1 : 1;
-        const spread = 110 + rand() * (worldWidth * 0.5 - 160);
-        const px = campCenter.x + side * spread;
-        const py = zone.minY + 80 + rand() * (zone.maxY - zone.minY - 160);
-
-        const dx = px - campCenter.x;
-        const dy = py - campCenter.y;
-        if (
-          dx * dx + dy * dy < keepoutSq ||
-          isNearGate(py) ||
-          isPointNearObstacle(px, py, obstacles, 36) ||
-          isNearEnemySpawn(px, py)
-        ) {
-          continue;
-        }
-
-        const prop = createBiomeLandmarkProp(zone.id, placed, 0.88 + rand() * 0.34);
-        prop.position.set(px, py);
-        prop.zIndex = py;
-        this.worldEntityLayer.addChild(prop);
-        placed++;
+    for (const [key, bucket] of this.obstacleChunks) {
+      const cy = (key % 64) - 16;
+      const cx = Math.floor(key / 64) - 16;
+      const isVisible =
+        cx >= minCx && cx <= maxCx && cy >= minCy && cy <= maxCy;
+      for (let i = 0; i < bucket.length; i++) {
+        bucket[i].visible = isVisible;
       }
     }
   }
@@ -1149,54 +1191,84 @@ export class WorldRenderer {
   }
 
   private buildGates(state: Readonly<GameState>): void {
-    const { worldWidth, gates } = state;
-    const centerX = worldWidth * 0.5;
+    const { gates } = state;
 
     for (let i = 0; i < gates.length; i++) {
       const gate = gates[i];
       const root = new Container();
-      root.position.set(0, gate.gateY);
+      root.position.set(gate.x, gate.y);
+
+      const hw = gate.width * 0.5;
+      const hh = gate.height * 0.5;
+      const isHorizontal = gate.orientation === 'horizontal';
 
       const pillars = new Graphics();
-      const pillarOffsets = [centerX - 88, centerX + 88];
-      for (let p = 0; p < pillarOffsets.length; p++) {
-        const px = pillarOffsets[p];
+      const pillarPositions: readonly [number, number][] = isHorizontal
+        ? [[-hw, 0], [hw, 0]]
+        : [[0, -hh], [0, hh]];
+      for (let p = 0; p < pillarPositions.length; p++) {
+        const [px, py] = pillarPositions[p];
         pillars
-          .roundRect(px - 14, -22, 28, 44, 5)
+          .roundRect(px - 15, py - 20, 30, 40, 5)
           .fill(0x4b463f)
           .stroke({ width: 2, color: 0x1e1b17 });
         pillars
-          .roundRect(px - 10, -18, 20, 12, 3)
+          .roundRect(px - 10, py - 16, 20, 11, 3)
           .fill(0x6e665c)
           .stroke({ width: 1, color: 0x2b2620 });
       }
 
       const barricade = new Graphics();
-      barricade
-        .rect(0, -10, worldWidth, 20)
-        .fill(0x5b3b24)
-        .stroke({ width: 2, color: 0x24160d });
-      barricade
-        .rect(0, -3, worldWidth, 6)
-        .fill(0x3a414a)
-        .stroke({ width: 1, color: 0x1a1e24 });
-      for (let x = 28; x < worldWidth; x += 64) {
+      if (gate.zoneToUnlock === 2) {
+        // Kaya Göçüğü (rockslide)
         barricade
-          .roundRect(x - 6, -15, 12, 30, 2)
-          .fill(0x70492d)
-          .stroke({ width: 1.5, color: 0x26180f });
+          .roundRect(-hw, -hh, gate.width, gate.height, 8)
+          .fill(0x524c44)
+          .stroke({ width: 2, color: 0x241f1a });
+        for (let o = -hh + 26; o < hh - 10; o += 38) {
+          barricade
+            .circle((o % 2 === 0 ? -5 : 5), o, 22)
+            .fill(0x6e675c)
+            .stroke({ width: 1.8, color: 0x26211c });
+        }
+      } else if (gate.zoneToUnlock === 3) {
+        // Yıkık Köprü (broken wooden bridge barricade)
+        barricade
+          .roundRect(-hw, -hh, gate.width, gate.height, 4)
+          .fill(0x4a311f)
+          .stroke({ width: 2, color: 0x21140b });
+        for (let o = -hh + 18; o < hh - 8; o += 24) {
+          barricade
+            .roundRect(-hw + 3, o - 6, gate.width - 6, 12, 2)
+            .fill(0x784e30)
+            .stroke({ width: 1.4, color: 0x29180d });
+        }
+      } else {
+        // Demir Barikat (iron barricade)
+        barricade
+          .roundRect(-hw, -hh, gate.width, gate.height, 4)
+          .fill(0x2f353d)
+          .stroke({ width: 2.2, color: 0x15181c });
+        if (isHorizontal) {
+          for (let x = -hw + 20; x < hw - 10; x += 26) {
+            barricade
+              .roundRect(x - 4, -hh - 6, 8, gate.height + 12, 2)
+              .fill(0x4f5a66)
+              .stroke({ width: 1.4, color: 0x15181c });
+          }
+        }
       }
 
       const lockPlaque = new Container();
-      lockPlaque.position.set(centerX, -36);
+      lockPlaque.position.set(0, -hh - 30);
       const plaqueBg = new Graphics();
       plaqueBg
-        .roundRect(-142, -26, 284, 50, 8)
-        .fill({ color: 0x1b1915, alpha: 0.9 })
+        .roundRect(-138, -26, 276, 52, 8)
+        .fill({ color: 0x1b1915, alpha: 0.92 })
         .stroke({ width: 2, color: 0xc88b47 });
       const labelText = new Text({ text: '', style: GATE_LABEL_STYLE });
       labelText.anchor.set(0.5, 0.5);
-      labelText.position.set(0, -1);
+      labelText.position.set(0, 0);
       lockPlaque.addChild(plaqueBg, labelText);
 
       root.addChild(barricade, pillars, lockPlaque);
@@ -1240,8 +1312,8 @@ export class WorldRenderer {
         const bossName = ENEMIES[gate.requiredBossId].name;
         const costStr = `${gate.cost.leather} Deri • ${gate.cost.iron} Demir • ${gate.cost.gold} Altın`;
         entry.labelText.text = bossDefeated
-          ? `Bölge ${gate.zoneToUnlock} Kapısı\n${costStr}`
-          : `Bölge ${gate.zoneToUnlock}: Önce ${bossName}\n${costStr}`;
+          ? `${gate.name}\n${costStr}`
+          : `${gate.name}: Önce ${bossName}\n${costStr}`;
       }
     }
   }
@@ -1355,6 +1427,18 @@ export class WorldRenderer {
         visual.slowIndicator.visible = false;
         visual.armorBreakIndicator.visible = false;
         continue;
+      }
+
+      if (!isPendingDeath) {
+        const halfW = this.currentViewportW * 0.5 + 220;
+        const halfH = this.currentViewportH * 0.5 + 220;
+        if (
+          Math.abs(enemy.x - this.camX) > halfW ||
+          Math.abs(enemy.y - this.camY) > halfH
+        ) {
+          visual.root.visible = false;
+          continue;
+        }
       }
 
       let moveSpeed = 0;
@@ -1709,6 +1793,8 @@ export class WorldRenderer {
     dt: number
   ): void {
     this.latestState = state;
+    this.currentViewportW = viewportWidth;
+    this.currentViewportH = viewportHeight;
     const safeDt = Math.max(dt, 0);
     const feedback = this.cameraFeedback.update(safeDt);
     const visualDt = feedback.visualDt;
@@ -1795,6 +1881,7 @@ export class WorldRenderer {
         this.camY += (leader.y - this.camY) * alpha;
       }
 
+      this.updateObstacleCulling(viewportWidth, viewportHeight);
       this.updateAtmosphere(
         state.currentZone,
         viewportWidth,
@@ -1807,6 +1894,9 @@ export class WorldRenderer {
       viewportWidth * 0.5 - this.camX + feedback.offsetX,
       viewportHeight * 0.5 - this.camY + feedback.offsetY
     );
+
+    this.syncFogTexture(state);
+    this.syncWaypointVisuals(state, viewportWidth, viewportHeight);
   }
 
   public destroy(): void {
@@ -1824,11 +1914,13 @@ export class WorldRenderer {
     this.seenLootIds.clear();
     this.campfireSparks.length = 0;
     this.atmosphereParticles.length = 0;
+    this.obstacleChunks.clear();
     this.pendingMeleeVfx.length = 0;
     this.pendingHits.length = 0;
     this.currentAttackRemainingTargets.length = 0;
     this.lastPendingHitDelayByEnemy.clear();
     this.vfxManager.destroy();
     this.worldContainer.destroy({ children: true });
+    this.fogTexture.destroy(true);
   }
 }

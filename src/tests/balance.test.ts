@@ -3,17 +3,21 @@ import {
   COMPANIONS,
   COMPANION_IDS,
   FIXED_DT,
+  GATE_INTERACT_DISTANCE,
   LEADER_UNIT_ID,
   SQUAD_MEMBERS,
   SQUAD_MEMBER_IDS,
   UNIT_BODY_RADIUS,
   UPGRADES,
+  WORLD_MAX_X,
+  WORLD_MAX_Y,
+  WORLD_MIN_X,
+  WORLD_MIN_Y,
   ZONES,
 } from '../core/BalanceConfig';
 import { getUpgradeCost } from '../core/EconomySystem';
-import { isPointNearObstacle } from '../core/ObstacleSystem';
 import { Simulation } from '../core/Simulation';
-import type { EnemyState, ResourceBundle, UpgradeId, ZoneId } from '../core/types';
+import type { EnemyState, ResourceBundle, UpgradeId, ZoneGateState, ZoneId } from '../core/types';
 
 function moveToward(
   sim: Simulation,
@@ -22,7 +26,7 @@ function moveToward(
   stopDist = 6
 ): void {
   const state = sim.getState();
-  const { leader, obstacles } = state;
+  const { leader, worldMap, gates } = state;
   const dx = targetX - leader.x;
   const dy = targetY - leader.y;
   const dist = Math.hypot(dx, dy);
@@ -33,36 +37,33 @@ function moveToward(
 
   const dirX = dx / dist;
   const dirY = dy / dist;
-  const probeDist = Math.min(dist, 44);
+  const probeDist = Math.min(dist, 54);
   const probePad = UNIT_BODY_RADIUS + 4;
 
   if (
-    !isPointNearObstacle(
+    !worldMap.isPointBlocked(
       leader.x + dirX * probeDist,
       leader.y + dirY * probeDist,
-      obstacles,
-      probePad
+      probePad,
+      false,
+      gates
     )
   ) {
     sim.setInput({ moveX: dirX, moveY: dirY });
     return;
   }
 
-  // Try steering around the blocking obstacle, biasing toward the clear central road (x = 800) first.
+  // Steer around blocking rock_wall / lake / tree with multi-angle probing
   const baseAngle = Math.atan2(dirY, dirX);
-  const preferSign =
-    Math.abs(dirY) >= Math.abs(dirX)
-      ? (leader.x >= 800 ? 1 : -1) * (dirY < 0 ? -1 : 1)
-      : dirY >= 0
-        ? 1
-        : -1;
   const offsets = [
-    0.7 * preferSign,
-    -0.7 * preferSign,
-    1.25 * preferSign,
-    -1.25 * preferSign,
-    1.57 * preferSign,
-    -1.57 * preferSign,
+    0.55,
+    -0.55,
+    1.05,
+    -1.05,
+    1.5,
+    -1.5,
+    2.05,
+    -2.05,
   ];
 
   for (let i = 0; i < offsets.length; i++) {
@@ -70,11 +71,12 @@ function moveToward(
     const sx = Math.cos(a);
     const sy = Math.sin(a);
     if (
-      !isPointNearObstacle(
+      !worldMap.isPointBlocked(
         leader.x + sx * probeDist,
         leader.y + sy * probeDist,
-        obstacles,
-        probePad
+        probePad,
+        false,
+        gates
       )
     ) {
       sim.setInput({ moveX: sx, moveY: sy });
@@ -83,6 +85,28 @@ function moveToward(
   }
 
   sim.setInput({ moveX: dirX, moveY: dirY });
+}
+
+function getNextAffordableLockedGate(sim: Simulation): ZoneGateState | null {
+  const state = sim.getState();
+  for (let i = 0; i < state.gates.length; i++) {
+    const gate = state.gates[i];
+    if (gate.isUnlocked) continue;
+    if (gate.zoneToUnlock > 2 && !state.unlockedZones.includes((gate.zoneToUnlock - 1) as ZoneId)) {
+      continue;
+    }
+    if (!state.defeatedBosses.includes(gate.requiredBossId)) {
+      continue;
+    }
+    if (
+      state.bank.leather >= gate.cost.leather &&
+      state.bank.iron >= gate.cost.iron &&
+      state.bank.gold >= gate.cost.gold
+    ) {
+      return gate;
+    }
+  }
+  return null;
 }
 
 function getNextLockedGateCost(sim: Simulation): ResourceBundle | null {
@@ -113,25 +137,11 @@ function getTotalEffectiveResources(sim: Simulation): ResourceBundle {
   };
 }
 
-function runCampPurchases(
-  sim: Simulation,
-  gateUnlockMinutes: Partial<Record<ZoneId, number>>,
-  elapsedMinutes: number
-): void {
+function runCampPurchases(sim: Simulation): void {
   const state = sim.getState();
-
-  // 1. Unlock any eligible zone gate first
-  for (let i = 0; i < state.gates.length; i++) {
-    const gate = state.gates[i];
-    if (!gate.isUnlocked && sim.unlockZoneGate(gate.zoneToUnlock)) {
-      gateUnlockMinutes[gate.zoneToUnlock] = elapsedMinutes;
-    }
-  }
-
-  // Reserve funds for the next gate if its boss is already defeated
   const reserved = getNextLockedGateCost(sim) ?? { leather: 0, iron: 0, gold: 0 };
 
-  // 2. Recruit squad members in order (gold)
+  // 1. Recruit squad members in order (gold)
   for (let i = 0; i < SQUAD_MEMBER_IDS.length; i++) {
     const id = SQUAD_MEMBER_IDS[i];
     if (state.unlockedSquadIds.includes(id)) {
@@ -143,7 +153,7 @@ function runCampPurchases(
     }
   }
 
-  // 3. Unlock animal companions in order (leather)
+  // 2. Unlock animal companions in order (leather)
   for (let i = 0; i < COMPANION_IDS.length; i++) {
     const id = COMPANION_IDS[i];
     if (state.unlockedCompanions.includes(id)) {
@@ -155,7 +165,7 @@ function runCampPurchases(
     }
   }
 
-  // 4. Assign unlocked companions to any open unit slots
+  // 3. Assign unlocked companions to any open unit slots
   const unitOrder: string[] = [LEADER_UNIT_ID, ...state.unlockedSquadIds];
   for (let u = 0; u < unitOrder.length; u++) {
     const unitId = unitOrder[u];
@@ -176,7 +186,7 @@ function runCampPurchases(
     }
   }
 
-  // 5. Purchase affordable upgrades without dipping into gate reserves
+  // 4. Purchase affordable upgrades without dipping into gate reserves
   const goldPriority: UpgradeId[] = [
     'cargo_capacity',
     'leader_hp',
@@ -200,7 +210,6 @@ function runCampPurchases(
       }
     }
 
-    // Buy gold upgrades only after checking if we're close to recruiting next squad member
     const nextSquad = SQUAD_MEMBER_IDS.find(
       (id) => !state.unlockedSquadIds.includes(id)
     );
@@ -214,7 +223,6 @@ function runCampPurchases(
         const lvl = state.upgrades[id];
         if (lvl >= cfg.maxLevel) continue;
         const cost = getUpgradeCost(id, lvl);
-        // Pick the cheapest affordable gold upgrade to balance stats
         if (state.bank.gold - cost >= reserved.gold) {
           if (sim.purchaseUpgrade(id)) {
             bought = true;
@@ -252,7 +260,6 @@ function findBestTarget(
   const state = sim.getState();
   const { leader, enemies, defeatedBosses, squadMembers, upgrades } = state;
 
-  // Decide if ready to challenge the undefeated boss of highest unlocked zone
   const zoneBossId = ZONES[highestZone].bossId;
   const bossNeeded =
     highestZone < 4 && !defeatedBosses.includes(zoneBossId);
@@ -277,7 +284,6 @@ function findBestTarget(
     }
   }
 
-  // Otherwise pick the nearest alive non-boss enemy in the highest unlocked zone
   let best: EnemyState | null = null;
   let bestDistSq = Infinity;
 
@@ -295,7 +301,6 @@ function findBestTarget(
     }
   }
 
-  // Fallback: any alive enemy in unlocked zones
   if (best === null) {
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
@@ -319,10 +324,63 @@ function findBestTarget(
   return best;
 }
 
+function getZoneWaypoint(zoneId: ZoneId): { x: number; y: number } {
+  switch (zoneId) {
+    case 1:
+      return { x: 0, y: -500 };
+    case 2:
+      return { x: 500, y: 0 };
+    case 3:
+      return { x: -500, y: 0 };
+    case 4:
+      return { x: 0, y: 500 };
+  }
+}
+
+function routeTowardPoint(
+  sim: Simulation,
+  targetX: number,
+  targetY: number,
+  stopDist: number
+): void {
+  const { leader, worldMap } = sim.getState();
+  const leaderZone = worldMap.getZoneAt(leader.x, leader.y);
+  const targetZone = worldMap.getZoneAt(targetX, targetY);
+  const leaderDistCamp = Math.hypot(leader.x, leader.y);
+  const targetDistCamp = Math.hypot(targetX, targetY);
+
+  // If moving between different quadrants outside the camp ring, route via Ana Kamp (0, 0)
+  if (
+    leaderZone !== targetZone &&
+    leaderDistCamp > 300 &&
+    targetDistCamp > 300
+  ) {
+    moveToward(sim, 0, 0, 20);
+    return;
+  }
+
+  // If leaving camp into a specific zone, aim through that zone's gate corridor first
+  if (leaderDistCamp < 440 && targetDistCamp > 560) {
+    const gateWp = getZoneWaypoint(targetZone);
+    moveToward(sim, gateWp.x, gateWp.y, 18);
+    return;
+  }
+
+  moveToward(sim, targetX, targetY, stopDist);
+}
+
 function assertNoInvalidNumbers(sim: Simulation): void {
   const s = sim.getState();
-  expect(Number.isFinite(s.leader.x) && s.leader.x >= 0).toBe(true);
-  expect(Number.isFinite(s.leader.y) && s.leader.y >= 0).toBe(true);
+  expect(
+    Number.isFinite(s.leader.x) &&
+      s.leader.x >= WORLD_MIN_X &&
+      s.leader.x <= WORLD_MAX_X
+  ).toBe(true);
+  expect(
+    Number.isFinite(s.leader.y) &&
+      s.leader.y >= WORLD_MIN_Y &&
+      s.leader.y <= WORLD_MAX_Y
+  ).toBe(true);
   expect(Number.isFinite(s.leader.hp) && s.leader.hp >= 0).toBe(true);
   expect(Number.isFinite(s.bank.leather) && s.bank.leather >= 0).toBe(true);
   expect(Number.isFinite(s.bank.iron) && s.bank.iron >= 0).toBe(true);
@@ -330,7 +388,7 @@ function assertNoInvalidNumbers(sim: Simulation): void {
   expect(Number.isFinite(s.cargo.currentLoad) && s.cargo.currentLoad >= 0).toBe(true);
 }
 
-describe('Balance — 30-Minute Headless Economy Simulation', () => {
+describe('Balance — 30-Minute Headless Economy Simulation (4-Way Map)', () => {
   it('hits zone gate pacing targets with zero NaN/negative values over 1800 seconds', () => {
     const sim = new Simulation({ seed: 20261229 });
     const state = sim.getState();
@@ -339,7 +397,7 @@ describe('Balance — 30-Minute Headless Economy Simulation', () => {
     const totalSteps = Math.round(totalSeconds / FIXED_DT);
     const reportMinutes = new Set([5, 10, 15, 20, 30]);
     const gateUnlockMinutes: Partial<Record<ZoneId, number>> = {};
-    let mode: 'HUNT' | 'RETURN' = 'HUNT';
+    let mode: 'HUNT' | 'RETURN' | 'UNLOCK_GATE' = 'HUNT';
     let bossDefeats = 0;
 
     sim.events.on('target:defeated', (e) => {
@@ -371,7 +429,6 @@ describe('Balance — 30-Minute Headless Economy Simulation', () => {
         cargo.maxCapacity > 0 ? cargo.currentLoad / cargo.maxCapacity : 0;
       const hpRatio = leader.maxHp > 0 ? leader.hp / leader.maxHp : 0;
 
-      // Check if returning to camp lets us unlock the next gate right now
       let canAffordNextGate = false;
       for (let i = 0; i < state.gates.length; i++) {
         const g = state.gates[i];
@@ -395,16 +452,39 @@ describe('Balance — 30-Minute Headless Economy Simulation', () => {
         if (cargoRatio >= 0.85 || hpRatio < 0.35 || canAffordNextGate) {
           mode = 'RETURN';
         }
-      } else if (isInCamp) {
-        runCampPurchases(sim, gateUnlockMinutes, elapsedMin);
-        if (leader.hp >= leader.maxHp * 0.98) {
+      } else if (mode === 'RETURN' && isInCamp) {
+        runCampPurchases(sim);
+        const readyGate = getNextAffordableLockedGate(sim);
+        if (readyGate !== null && leader.hp >= leader.maxHp * 0.9) {
+          mode = 'UNLOCK_GATE';
+        } else if (leader.hp >= leader.maxHp * 0.98) {
           mode = 'HUNT';
+        }
+      } else if (mode === 'UNLOCK_GATE') {
+        const readyGate = getNextAffordableLockedGate(sim);
+        if (readyGate === null) {
+          mode = 'HUNT';
+        } else {
+          const dGate = Math.hypot(leader.x - readyGate.x, leader.y - readyGate.y);
+          if (dGate <= GATE_INTERACT_DISTANCE - 10) {
+            if (sim.unlockZoneGate(readyGate.zoneToUnlock)) {
+              gateUnlockMinutes[readyGate.zoneToUnlock] = elapsedMin;
+            }
+            mode = 'HUNT';
+          }
         }
       }
 
       // 2. Movement decision
       if (mode === 'RETURN') {
-        moveToward(sim, campCenter.x, campCenter.y, 18);
+        routeTowardPoint(sim, campCenter.x, campCenter.y, 18);
+      } else if (mode === 'UNLOCK_GATE') {
+        const readyGate = getNextAffordableLockedGate(sim);
+        if (readyGate !== null) {
+          routeTowardPoint(sim, readyGate.x, readyGate.y, 120);
+        } else {
+          mode = 'HUNT';
+        }
       } else {
         // Dodge any active boss telegraph targeting near the leader
         let dodgeX = 0;
@@ -431,10 +511,11 @@ describe('Balance — 30-Minute Headless Economy Simulation', () => {
         if (dodgeX !== 0 || dodgeY !== 0) {
           sim.setInput({ moveX: dodgeX, moveY: dodgeY });
         } else {
-          // Pick up nearby loot if cargo has space
+          // Pick up nearby loot if cargo has space (safe for negative coordinates!)
           let nearestLootDistSq = 180 * 180;
-          let lootX = -1;
-          let lootY = -1;
+          let hasLoot = false;
+          let lootX = 0;
+          let lootY = 0;
           if (cargo.currentLoad < cargo.maxCapacity) {
             for (let i = 0; i < state.lootDrops.length; i++) {
               const drop = state.lootDrops[i];
@@ -443,23 +524,23 @@ describe('Balance — 30-Minute Headless Economy Simulation', () => {
               const dSq = dx * dx + dy * dy;
               if (dSq < nearestLootDistSq) {
                 nearestLootDistSq = dSq;
+                hasLoot = true;
                 lootX = drop.x;
                 lootY = drop.y;
               }
             }
           }
 
-          if (lootX >= 0) {
+          if (hasLoot) {
             moveToward(sim, lootX, lootY, 12);
           } else {
             const highestZone = getHighestUnlockedZone(sim);
             const target = findBestTarget(sim, highestZone);
             if (target) {
-              moveToward(sim, target.x, target.y, 70);
+              routeTowardPoint(sim, target.x, target.y, 70);
             } else {
-              // Patrol center of highest unlocked zone waiting for respawn
-              const zone = ZONES[highestZone];
-              moveToward(sim, 800, (zone.minY + zone.maxY) * 0.5, 40);
+              const anchor = ZONES[highestZone].patrolAnchor;
+              routeTowardPoint(sim, anchor.x, anchor.y, 40);
             }
           }
         }
@@ -467,12 +548,10 @@ describe('Balance — 30-Minute Headless Economy Simulation', () => {
 
       sim.step(FIXED_DT);
 
-      // Periodic integrity check every 10 simulated seconds
       if (step % 600 === 0) {
         assertNoInvalidNumbers(sim);
       }
 
-      // Minute snapshot reporting
       if (step % 3600 === 0) {
         const min = step / 3600;
         if (reportMinutes.has(min)) {
@@ -492,10 +571,9 @@ describe('Balance — 30-Minute Headless Economy Simulation', () => {
       }
     }
 
-    // Final integrity check
     assertNoInvalidNumbers(sim);
 
-    console.log('\n=== 30-MINUTE ECONOMY SIMULATION SUMMARY ===');
+    console.log('\n=== 30-MINUTE ECONOMY SIMULATION SUMMARY (V2.1 4-WAY) ===');
     console.table(summaryRows);
     console.log('Gate unlock minutes:', {
       zone2:

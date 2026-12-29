@@ -26,6 +26,8 @@ function clampInt(value: number, min: number, max: number): number {
 export class MinimapFogGrid {
   public readonly worldWidth: number;
   public readonly worldHeight: number;
+  public readonly worldMinX: number;
+  public readonly worldMinY: number;
   public readonly cols: number;
   public readonly rows: number;
 
@@ -37,10 +39,14 @@ export class MinimapFogGrid {
     worldWidth = WORLD_WIDTH,
     worldHeight = WORLD_HEIGHT,
     storageKey = MINIMAP_FOG_STORAGE_KEY,
-    storage?: StorageLike | null
+    storage?: StorageLike | null,
+    worldMinX = 0,
+    worldMinY = 0
   ) {
     this.worldWidth = worldWidth;
     this.worldHeight = worldHeight;
+    this.worldMinX = worldMinX;
+    this.worldMinY = worldMinY;
     this.cols = Math.max(1, Math.ceil(worldWidth / FOG_CELL_SIZE));
     this.rows = Math.max(1, Math.ceil(worldHeight / FOG_CELL_SIZE));
     this.storageKey = storageKey;
@@ -57,23 +63,26 @@ export class MinimapFogGrid {
       return false;
     }
 
+    const localX = worldX - this.worldMinX;
+    const localY = worldY - this.worldMinY;
+
     const minCol = clampInt(
-      Math.floor((worldX - radius) / FOG_CELL_SIZE),
+      Math.floor((localX - radius) / FOG_CELL_SIZE),
       0,
       this.cols - 1
     );
     const maxCol = clampInt(
-      Math.floor((worldX + radius) / FOG_CELL_SIZE),
+      Math.floor((localX + radius) / FOG_CELL_SIZE),
       0,
       this.cols - 1
     );
     const minRow = clampInt(
-      Math.floor((worldY - radius) / FOG_CELL_SIZE),
+      Math.floor((localY - radius) / FOG_CELL_SIZE),
       0,
       this.rows - 1
     );
     const maxRow = clampInt(
-      Math.floor((worldY + radius) / FOG_CELL_SIZE),
+      Math.floor((localY + radius) / FOG_CELL_SIZE),
       0,
       this.rows - 1
     );
@@ -82,7 +91,7 @@ export class MinimapFogGrid {
     let changed = false;
 
     for (let row = minRow; row <= maxRow; row++) {
-      const cy = (row + 0.5) * FOG_CELL_SIZE;
+      const cy = this.worldMinY + (row + 0.5) * FOG_CELL_SIZE;
       const dy = cy - worldY;
       const dySq = dy * dy;
       const rowOffset = row * this.cols;
@@ -92,7 +101,7 @@ export class MinimapFogGrid {
         if (this.cells[idx] === 1) {
           continue;
         }
-        const cx = (col + 0.5) * FOG_CELL_SIZE;
+        const cx = this.worldMinX + (col + 0.5) * FOG_CELL_SIZE;
         const dx = cx - worldX;
         if (dx * dx + dySq <= radiusSq) {
           this.cells[idx] = 1;
@@ -106,12 +115,12 @@ export class MinimapFogGrid {
 
   public isExplored(worldX: number, worldY: number): boolean {
     const col = clampInt(
-      Math.floor(worldX / FOG_CELL_SIZE),
+      Math.floor((worldX - this.worldMinX) / FOG_CELL_SIZE),
       0,
       this.cols - 1
     );
     const row = clampInt(
-      Math.floor(worldY / FOG_CELL_SIZE),
+      Math.floor((worldY - this.worldMinY) / FOG_CELL_SIZE),
       0,
       this.rows - 1
     );
@@ -122,11 +131,11 @@ export class MinimapFogGrid {
     cb: (worldX: number, worldY: number) => void
   ): void {
     for (let row = 0; row < this.rows; row++) {
-      const cy = (row + 0.5) * FOG_CELL_SIZE;
+      const cy = this.worldMinY + (row + 0.5) * FOG_CELL_SIZE;
       const rowOffset = row * this.cols;
       for (let col = 0; col < this.cols; col++) {
         if (this.cells[rowOffset + col] === 1) {
-          cb((col + 0.5) * FOG_CELL_SIZE, cy);
+          cb(this.worldMinX + (col + 0.5) * FOG_CELL_SIZE, cy);
         }
       }
     }

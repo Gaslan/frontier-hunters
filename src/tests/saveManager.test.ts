@@ -32,6 +32,9 @@ describe('LocalSaveManager', () => {
     state.bank.leather = 500;
     state.bank.iron = 500;
     state.bank.gold = 500;
+    const eastGate = state.gates.find((g) => g.zoneToUnlock === 2)!;
+    state.leader.x = eastGate.x - 100;
+    state.leader.y = eastGate.y;
     expect(progressedSim.unlockZoneGate(2)).toBe(true);
 
     const expectedBank = { ...state.bank };
